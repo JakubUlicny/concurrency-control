@@ -24,6 +24,10 @@
 
   <main class="wrap">
     <div id="errors" class="errors" hidden></div>
+    <section id="conflicts" class="conflicts" hidden aria-live="polite">
+      <h2>Schedule conflicts</h2>
+      <ul id="conflict-list"></ul>
+    </section>
 
     <section class="summary" aria-label="Summary">
       <div class="tile"><span class="tile-n" id="n-free">–</span><span class="tile-l"><i class="sw free"></i>Free</span></div>
@@ -53,6 +57,20 @@
 
     <section class="panel">
       <div class="panel-head">
+        <div>
+          <h2>Nightly schedule</h2>
+          <p class="panel-sub" id="sched-meta"></p>
+        </div>
+        <div class="seg" role="group" aria-label="Schedule view">
+          <button type="button" class="seg-btn" data-view="timeline" aria-pressed="true">Timeline</button>
+          <button type="button" class="seg-btn" data-view="list" aria-pressed="false">List</button>
+        </div>
+      </div>
+      <div id="schedule"><p class="empty">Loading…</p></div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
         <h2>Execution log</h2>
         <div class="log-tools">
           <div class="chips" role="group" aria-label="Log levels">
@@ -69,6 +87,7 @@
     </section>
   </main>
 
+  <div id="tip" class="tip" role="tooltip" hidden></div>
   <script src="{{ url_for('static', filename='app.js') }}"></script>
 </body>
 </html>

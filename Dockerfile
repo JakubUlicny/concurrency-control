@@ -17,6 +17,8 @@ RUN microdnf install -y openssh-clients sshpass zip bash jq python3 pip tar \
     && chmod 777 -R /opt/
 
 COPY *.py /opt/
+# the nightly schedule (see schedule.py); SCHEDULE_URL can point elsewhere
+COPY timesheet.csv /opt/
 COPY templates/ /opt/templates/
 COPY static/ /opt/static/
 

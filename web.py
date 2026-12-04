@@ -10,6 +10,7 @@ from flask import Flask, jsonify, render_template, request
 import configmap
 import log
 import runcmd
+import schedule
 
 app = Flask(__name__)
 
@@ -218,6 +219,12 @@ def api_logs():
     limit = min(max(request.args.get("limit", 300, type=int), 1), 2000)
     entries, missing = read_logs(limit)
     return jsonify(entries=entries, missing=missing)
+
+
+@app.route("/api/schedule")
+def api_schedule():
+    now = datetime.now(timezone.utc)
+    return jsonify(schedule.overview(cached_status(), now.hour * 60 + now.minute))
 
 
 @app.route("/log")

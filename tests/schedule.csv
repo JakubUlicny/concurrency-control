@@ -1,0 +1,6 @@
+Workloads schedule,Time slots (GMT),,,,,
+Machine Name,22:00,22:30,23:00,0:00,2:00,2:45
+mac-a (x64),nightly-pde2e-applehv-mac-a-,nightly-microshift-darwin-amd64,,,nightly-ocp-darwin-amd64,
+mac-b,,,,pde2e-kubernetes-libkrun-mac-b-,,nightly-podman-desktop-mac-arm64-14-
+mac-c (x64),,,,,,
+linux-a,,nightly-microshift-linux-amd64,,,rhbpd-e2e,

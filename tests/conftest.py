@@ -19,6 +19,8 @@ os.environ.update({
     "LAEBL_MACHINE_TASK": "task-machine",
     "LABEL_TASK": "build-installer",
 })
+# off by default, so tests never read the repo's timesheet.csv; tests set their own source
+os.environ["SCHEDULE_URL"] = ""
 (TMP / "kubeconfig").write_text("")
 # an oc on PATH that always fails, in case a call slips past a stub
 (TMP / "bin").mkdir()
