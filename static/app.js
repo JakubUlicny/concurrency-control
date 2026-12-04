@@ -503,6 +503,40 @@
       .catch(function () { /* the status poll reports connection problems */ });
   }
 
+  // ------------------------------------------------------------- theme
+
+  // Auto follows the system setting; Light and Dark stick (saved in this browser)
+  var THEMES = ["auto", "light", "dark"];
+  var THEME_ICON = {
+    auto: '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 1.5a6.5 6.5 0 0 1 0 13z" fill="currentColor"/></svg>',
+    light: '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="3" fill="currentColor"/><g stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M8 1v1.5M8 13.5V15M1 8h1.5M13.5 8H15M3 3l1 1M12 12l1 1M3 13l1-1M12 4l1-1"/></g></svg>',
+    dark: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 10.2A6 6 0 0 1 5.8 2.5a6 6 0 1 0 7.7 7.7z" fill="currentColor"/></svg>'
+  };
+  var systemDark = matchMedia("(prefers-color-scheme: dark)");
+
+  function applyTheme(mode) {
+    var root = document.documentElement;
+    root.dataset.themeMode = mode;
+    root.dataset.theme = mode === "dark" || (mode === "auto" && systemDark.matches) ? "dark" : "light";
+    var label = mode === "auto" ? "Auto" : mode === "light" ? "Light" : "Dark";
+    var btn = $("theme");
+    btn.innerHTML = THEME_ICON[mode];  // fixed markup, no data in it
+    btn.appendChild(document.createTextNode(label));
+    btn.title = mode === "auto" ? "Theme follows your system (" + root.dataset.theme + "). Click to change." : label + " theme. Click to change.";
+    btn.setAttribute("aria-label", "Theme: " + label + ". Click to change.");
+  }
+
+  $("theme").addEventListener("click", function () {
+    var mode = THEMES[(THEMES.indexOf(document.documentElement.dataset.themeMode || "auto") + 1) % THEMES.length];
+    try { localStorage.setItem("theme", mode); } catch (e) { /* private mode: not remembered */ }
+    applyTheme(mode);
+  });
+  // in Auto, follow the system when it switches (e.g. at sunset)
+  systemDark.addEventListener("change", function () {
+    if ((document.documentElement.dataset.themeMode || "auto") === "auto") applyTheme("auto");
+  });
+  applyTheme(document.documentElement.dataset.themeMode || "auto");
+
   // ------------------------------------------------------------ wiring
 
   $("refresh").addEventListener("click", function () { loadStatus(); loadLogs(); });

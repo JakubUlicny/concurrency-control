@@ -26,8 +26,8 @@
   color-scheme: light;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
+/* the theme script in status.html sets data-theme: the saved choice, or the system's */
+:root[data-theme="dark"] {
     --bg: #0f1216;
     --surface: #171b21;
     --border: #2a3039;
@@ -51,7 +51,6 @@
     --now-bg: #1a2742;
     --grid: #222830;
     color-scheme: dark;
-  }
 }
 
 * { box-sizing: border-box; }
@@ -89,6 +88,8 @@ h2 { font-size: 15px; font-weight: 600; }
 }
 .btn { padding: 4px 10px; cursor: pointer; }
 .btn:hover { border-color: var(--muted); }
+.theme-btn { display: inline-flex; align-items: center; gap: 6px; }
+.theme-btn svg { width: 14px; height: 14px; }
 .input { padding: 5px 9px; min-width: 0; width: 200px; }
 .btn:focus-visible, .chip:focus-visible, .input:focus-visible, .log:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
