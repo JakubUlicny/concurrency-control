@@ -9,7 +9,7 @@ file_formatter = logging.Formatter(
     "%(asctime)s - %(levelname)s - %(message)s"
 )
 
-LOG_FOLDER = "/var/log/app/"
+LOG_FOLDER = os.environ.get("LOG_FOLDER", "/var/log/app/")
 INFO_LOG_FILE = os.path.join(LOG_FOLDER, "info.log")
 
 os.makedirs(LOG_FOLDER, exist_ok=True)
