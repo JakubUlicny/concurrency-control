@@ -18,6 +18,7 @@ RUN microdnf install -y openssh-clients sshpass zip bash jq python3 pip tar \
 
 COPY *.py /opt/
 COPY templates/ /opt/templates/
+COPY static/ /opt/static/
 
 EXPOSE 8080
 

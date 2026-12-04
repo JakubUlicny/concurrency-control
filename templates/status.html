@@ -1,56 +1,74 @@
-<!DOCTYPE html>
-<html>
-
+<!doctype html>
+<html lang="en">
 <head>
-    <title>Machine Status</title>
-    <meta http-equiv="refresh" content="30">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Concurrency Control</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232563eb'/%3E%3Ctext x='16' y='21' font-family='sans-serif' font-size='13' font-weight='700' text-anchor='middle' fill='white'%3ECC%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
 </head>
-
 <body>
-    <h1>Machine Status</h1>
-    <table border="1">
-        <tr>
-            <th>Machine</th>
-            <th>Status</th>
-        </tr>
-        {% for machine, status in statuses.items() %}
-        <tr>
-            <td>{{ machine }}</td>
-            <td>{{ status }}</td>
-        </tr>
-        {% endfor %}
-    </table>
+  <header class="top">
+    <div class="wrap top-inner">
+      <div>
+        <h1>Concurrency Control</h1>
+        <p class="sub">Test machine allocation for PipelineRuns{% if namespace %} in <code>{{ namespace }}</code>{% endif %}</p>
+      </div>
+      <div class="live" id="live" title="Status refreshes every 15 seconds">
+        <span class="dot" aria-hidden="true"></span>
+        <span id="updated">Loading…</span>
+        <button type="button" class="btn" id="refresh">Refresh</button>
+      </div>
+    </div>
+  </header>
 
-    <h2>Running Pipelines</h2>
-    <table border="1">
-        <tr>
-            <th>Pipeline Run</th>
-            <th>Machine</th>
-        </tr>
-        {% for run, machine in wait_finish_runs %}
-        <tr>
-            <td>{{ run }}</td>
-            <td>{{ machine }}</td>
-        </tr>
-        {% endfor %}
-    </table>
+  <main class="wrap">
+    <div id="errors" class="errors" hidden></div>
 
-    <h2>Execution Log</h2>
-    <textarea id="log" rows="20" cols="150" readonly style="white-space: pre-wrap;">{{ log_contents }}</textarea>
+    <section class="summary" aria-label="Summary">
+      <div class="tile"><span class="tile-n" id="n-free">–</span><span class="tile-l"><i class="sw free"></i>Free</span></div>
+      <div class="tile"><span class="tile-n" id="n-busy">–</span><span class="tile-l"><i class="sw busy"></i>Busy</span></div>
+      <div class="tile"><span class="tile-n" id="n-other">–</span><span class="tile-l"><i class="sw other"></i>Unknown status</span></div>
+      <div class="tile"><span class="tile-n" id="n-pending">–</span><span class="tile-l"><i class="sw queued"></i>Queued runs</span></div>
+    </section>
 
-    <script>
-        var log = document.getElementById('log');
-        log.scrollTop = log.scrollHeight;
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Machines</h2>
+        <input type="search" id="machine-filter" class="input" placeholder="Filter machines" aria-label="Filter machines">
+      </div>
+      <div id="machines" class="machines"><p class="empty">Loading…</p></div>
+    </section>
 
-        setInterval(function () {
-            fetch('/log')
-                .then(response => response.json())
-                .then(data => {
-                    log.value = data.log;
-                    log.scrollTop = log.scrollHeight;
-                });
-        }, 5000);
-    </script>
+    <div class="cols">
+      <section class="panel">
+        <div class="panel-head"><h2>Running</h2><span class="count" id="c-runs"></span></div>
+        <div id="runs"><p class="empty">Loading…</p></div>
+      </section>
+      <section class="panel">
+        <div class="panel-head"><h2>Queue</h2><span class="count" id="c-pending"></span></div>
+        <div id="pending"><p class="empty">Loading…</p></div>
+      </section>
+    </div>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Execution log</h2>
+        <div class="log-tools">
+          <div class="chips" role="group" aria-label="Log levels">
+            <button type="button" class="chip on" data-level="INFO" aria-pressed="true">Info <span></span></button>
+            <button type="button" class="chip on" data-level="WARNING" aria-pressed="true">Warning <span></span></button>
+            <button type="button" class="chip on" data-level="ERROR" aria-pressed="true">Error <span></span></button>
+          </div>
+          <input type="search" id="log-filter" class="input" placeholder="Search log" aria-label="Search log">
+          <label class="follow"><input type="checkbox" id="follow" checked> Follow</label>
+        </div>
+      </div>
+      <div id="log" class="log" tabindex="0" aria-label="Execution log"></div>
+      <p class="log-note" id="log-note"></p>
+    </section>
+  </main>
+
+  <script src="{{ url_for('static', filename='app.js') }}"></script>
 </body>
-
 </html>
