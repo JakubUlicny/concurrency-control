@@ -5,7 +5,7 @@
 // nights: in Brno (GMT+1) today's 00:00-09:30 is last night's morning and 23:00-24:00 is
 // tonight's start. projectDay() moves the nights' jobs, runs and conflicts onto the day's
 // axis, so the result is a Schedule like any other, its minutes counted from local midnight.
-import type { Job, NightOption, RunInfo, Schedule } from "../api/types";
+import { NO_MACHINE, type Job, type NightOption, type RunInfo, type Schedule, type SheetMachine } from "../api/types";
 
 export const DAY_MINUTES = 24 * 60;
 // a night holds everything from noon GMT on its evening to the next noon (schedule.night_of),
@@ -112,6 +112,7 @@ export function projectDay(day: string, today: string, nights: Schedule[], curre
 
   return {
     ...current,
+    machines: dayMachines(current, nights),
     jobs: jobs.sort((a, b) => a.start_minute - b.start_minute),
     slots: [...slots].sort((a, b) => a - b),
     night_end: DAY_MINUTES,
@@ -127,4 +128,16 @@ export function projectDay(day: string, today: string, nights: Schedule[], curre
     results,
     unscheduled: unscheduled.sort((a, b) => a.run.start_minute - b.run.start_minute),
   };
+}
+
+/** The machine rows for a day: the current night's (the sheet's, then the controller's), plus the ones
+ * only a night's runs name, after them by name, and the no-machine row last. */
+function dayMachines(current: Schedule, nights: Schedule[]): SheetMachine[] {
+  const known = new Set(current.machines.map((m) => m.machine));
+  const more = new Map<string, SheetMachine>();
+  for (const n of nights) for (const m of n.machines) if (!known.has(m.machine)) more.set(m.machine, m);
+  const all = [...current.machines, ...more.values()];
+  const onSheet = all.filter((m) => m.on_sheet);
+  const rest = all.filter((m) => !m.on_sheet && m.machine !== NO_MACHINE).sort((a, b) => a.machine.localeCompare(b.machine));
+  return [...onSheet, ...rest, ...all.filter((m) => m.machine === NO_MACHINE)];
 }

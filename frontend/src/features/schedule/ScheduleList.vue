@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive } from "vue";
-import type { RunInfo, Schedule } from "../../api/types";
+import { NO_MACHINE, type RunInfo, type Schedule } from "../../api/types";
 import ConflictText from "../conflicts/ConflictText.vue";
 import {
   filterMachines, groupsInUse, hasFailure, isFiltering, listMachines, NO_QUERY, OUTCOME, outcomesInUse, runReason,
@@ -62,7 +62,7 @@ function meta(run: RunInfo) {
             <span v-if="m.machine !== m.sheetName" class="mono ctl">{{ m.machine }}</span>
             <span v-if="m.hardware" class="note">{{ m.hardware }}</span>
             <em v-if="m.managed === false" class="note">not managed by the controller</em>
-            <em v-if="!m.onSheet" class="note">not on the sheet</em>
+            <em v-if="!m.onSheet && m.machine !== NO_MACHINE" class="note">not on the sheet</em>
           </th>
         </tr>
         <template v-for="row in m.rows" :key="row.key">

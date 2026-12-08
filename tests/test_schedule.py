@@ -419,9 +419,12 @@ def test_nights_lists_the_ones_with_runs_newest_first():
     runs = prs(pr("nightly-ocp-darwin-amd64-a", "mac-a", start=(6, 2)),           # night of the 5th
                pr("adhoc-x", "mac-b", start=(4, 23)),
                pr("adhoc-y", "mac-b", start=(4, 23, 30)),
-               pr("unrelated", "win-1", start=(3, 23)))
-    assert schedule.nights_with_runs(parsed(), runs, LABELS, NIGHT) == [
-        {"date": "2026-12-06", "runs": 0}, {"date": "2026-12-05", "runs": 1}, {"date": "2026-12-04", "runs": 2}]
+               pr("elsewhere", "win-1", start=(3, 23)),
+               pr("tomorrow", "mac-a", start=(7, 13)),
+               pr("queued", "mac-a", pending=True))
+    assert schedule.nights_with_runs(runs, NIGHT) == [
+        {"date": "2026-12-06", "runs": 0}, {"date": "2026-12-05", "runs": 1}, {"date": "2026-12-04", "runs": 2},
+        {"date": "2026-12-03", "runs": 1}]
 
 
 # ---------------- machine names ----------------
@@ -471,6 +474,31 @@ def test_runs_on_machines_off_the_sheet_show_as_unscheduled(sheet_text):
     data = schedule.overview(st, runs, LABELS, utc(7, 1, 40))
     assert [(u["machine"], u["run"]["name"], u["run"]["result"]) for u in data["unscheduled"]] == [
         ("mac-10", "kde2e-mac10-nightly-202612062100", "failed")]
+
+
+def test_machines_only_the_runs_name_get_rows_too(sheet_text):
+    st = status({"mac-a": ("free", None)})
+    runs = prs(pr("pde2e-podman-stable-rhel-azure-1", "rhel-azure", start=(6, 23), end=(7, 0), cond="True"),
+               pr("adhoc-queued", "win-azure", created=(6, 23), pending=True),        # hasn't used a machine yet
+               pr("adhoc-yesterday", "old-azure", start=(5, 23), end=(6, 0), cond="True"))
+    data = schedule.overview(st, runs, LABELS, utc(7, 1, 40))
+    azure = data["machines"][-1]
+    assert (azure["machine"], azure["on_sheet"], azure["managed"]) == ("rhel-azure", False, False)
+    assert [m["machine"] for m in data["machines"]].count("win-azure") == 0
+    assert [u["machine"] for u in data["unscheduled"]] == ["rhel-azure"]
+    assert data["controller_only"] == []  # it isn't the controller's, so it's no sign of a missing name pair
+
+
+def test_runs_without_a_machine_label_get_a_row_of_their_own(sheet_text):
+    st = status({"mac-a": ("free", None)})
+    runs = prs(pr("gha-workflow-results-upload-x1", start=(7, 6, 30), end=(7, 6, 31), cond="True"),
+               pr("rhbpd-e2e-nolabel", start=(7, 2, 1), end=(7, 2, 9), cond="True"))       # fills its slot
+    data = schedule.overview(st, runs, LABELS, utc(7, 10))
+    last = data["machines"][-1]
+    assert (last["machine"], last["on_sheet"], last["managed"]) == (schedule.NO_MACHINE, False, None)
+    assert [(u["machine"], u["run"]["name"]) for u in data["unscheduled"]] == [
+        (schedule.NO_MACHINE, "gha-workflow-results-upload-x1")]
+    assert schedule.NO_MACHINE not in [m["machine"] for m in schedule.overview(st, {}, LABELS, utc(7, 10))["machines"]]
 
 
 def test_a_broken_names_file_is_reported(sheet_text, names_file):

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
-import type { Schedule } from "../../api/types";
+import { NO_MACHINE, type Schedule } from "../../api/types";
 import {
   GROUP_LABEL, groupsInUse, layoutTimeline, matchingKeys, NO_QUERY, OUTCOME, outcomesInUse, slotKey, STATE_LABEL,
   type Bar, type ExtraBar, type ScheduleQuery,
@@ -75,7 +75,7 @@ onMounted(() => {
           <div class="label">
             <span class="name" :title="row.sheetName">{{ row.sheetName }}</span>
             <span v-if="row.machine !== row.sheetName" class="hw ctl" :title="`the controller’s name: ${row.machine}`">{{ row.machine }}</span>
-            <span v-if="!row.onSheet" class="hw"><em>not on the sheet</em></span>
+            <span v-if="!row.onSheet && row.machine !== NO_MACHINE" class="hw"><em>not on the sheet</em></span>
             <span v-if="row.hardware || row.managed === false" class="hw">
               {{ row.hardware }}<template v-if="row.hardware && row.managed === false"> · </template>
               <em v-if="row.managed === false">not managed</em>

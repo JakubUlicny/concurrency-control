@@ -113,7 +113,7 @@ function clearFilter() {
 // machines under two names (managed is null when the configmap couldn't be read: then nothing's known)
 const unpaired = computed(() => {
   const s = shown.value;
-  const sheet = s?.machines.filter((m) => m.managed === false).map((m) => m.sheet_name) ?? [];
+  const sheet = s?.machines.filter((m) => m.on_sheet && m.managed === false).map((m) => m.sheet_name) ?? [];
   return sheet.length && s?.controller_only.length ? { sheet, controller: s.controller_only } : null;
 });
 const hasSheet = computed(() => !!shown.value && (shown.value.jobs.length > 0 || shown.value.machines.length > 0));

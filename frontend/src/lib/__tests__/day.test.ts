@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { dayLabel, dayOptions, futureNight, nightsForDay, nightShift, projectDay } from "../day";
+import { NO_MACHINE } from "../../api/types";
 import { EVENING, heldConflict, MORNING, run, schedule } from "../../test/fixtures";
 
 // The fixture's night runs 22:00-03:30 GMT. These tests change the zone (Node picks TZ up at once).
@@ -65,4 +66,14 @@ it("a night that hasn't started has the sheet's jobs and nothing that ran", () =
   expect(s.results).toEqual({});
   expect(s.conflicts).toEqual([]);
   expect(s.jobs).toHaveLength(3);
+});
+
+it("a day has the machine rows of all its nights, the no-machine row last", () => {
+  const off = (machine: string) => ({ machine, sheet_name: machine, hardware: "", managed: false, on_sheet: false });
+  const base = schedule();
+  const lastNight = schedule({ machines: [...base.machines, off(NO_MACHINE), off("windows-azure")] });
+  const tonight = schedule({ night: "2026-12-07", machines: [...base.machines, off("rhel-azure")] });
+  const day = projectDay("2026-12-07", "2026-12-07", [lastNight, tonight], tonight, new Date("2026-12-07T01:40:00Z"));
+  expect(day.machines.map((m) => m.machine)).toEqual([
+    ...base.machines.map((m) => m.machine), "rhel-azure", "windows-azure", NO_MACHINE]);
 });

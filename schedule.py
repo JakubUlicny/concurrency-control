@@ -59,6 +59,8 @@ WARN_AHEAD_MINUTES = 60  # how far ahead a scheduled job counts as "starting soo
 NIGHT_SPLIT_HOUR = 12  # nights are counted noon to noon GMT, named by the evening's date
 AXIS_MARGIN_BEFORE = 120  # how far before/after the sheet's night the timeline stretches for runs
 AXIS_MARGIN_AFTER = 180
+# the row for runs without a machine label (a label value can't have spaces, so no machine is called this)
+NO_MACHINE = "no machine label"
 
 TIME_RE = re.compile(r"^(\d{1,2}):([0-5]\d)$")
 # a Google Sheet link: .../spreadsheets/d/<id>/edit?usp=sharing#gid=<tab>, or a
@@ -404,7 +406,8 @@ def match_runs(sheet, prs, labels, night, now):
     the run that started closest to the slot wins, pair by pair, so a job that's on the
     sheet twice gets one run each. Returns ({"machine|start_minute": run info}, [{machine,
     run}]): the unscheduled runs are all the night's other runs on the sheet's machines,
-    daytime ones too (each run belongs to one night, noon to noon)."""
+    daytime ones too (each run belongs to one night, noon to noon), and the night's runs
+    without machine labels that filled no slot, under NO_MACHINE."""
     runs = runs_of_night(prs, night)
     info = {pr["name"]: run_info(pr, night, now) for pr in runs}
     machines_of = {pr["name"]: run_machines(pr, labels) for pr in runs}
@@ -435,6 +438,8 @@ def match_runs(sheet, prs, labels, night, now):
         run = info[pr["name"]]
         if run["result"] == "pending" or (pr["name"], None) in used_runs:
             continue  # queued runs are in the queue panel; they haven't used a machine yet
+        if not machines_of[pr["name"]]:
+            unscheduled.append({"machine": NO_MACHINE, "run": run})
         for machine in machines_of[pr["name"]]:
             if machine in on_sheet and (pr["name"], machine) not in used_runs:
                 unscheduled.append({"machine": machine, "run": run})
@@ -456,20 +461,15 @@ def timeline_axis(sheet, results, unscheduled):
     return {"start": start, "end": stop}
 
 
-def nights_with_runs(sheet, prs, labels, current):
+def nights_with_runs(prs, current):
     """The nights there's something to look back at (newest first, tonight always included),
-    with how many of their runs are on the sheet's machines or jobs. How far back this goes
-    depends on how long the cluster keeps PipelineRuns."""
-    on_sheet = {m["machine"] for m in sheet["machines"]}
-    jobs = {j["job"] for j in sheet["jobs"]}
+    with how many runs started on them. How far back this goes depends on how long the
+    cluster keeps PipelineRuns."""
     counts = {current: 0}
     for pr in prs.values():
         moment = parse_time(pr.get("start"))
-        if not moment or night_of(moment) > current:
-            continue
-        if on_sheet.intersection(run_machines(pr, labels)) or any(is_scheduled_run(pr["name"], j) for j in jobs):
-            night = night_of(moment)
-            counts[night] = counts.get(night, 0) + 1
+        if moment and night_of(moment) <= current:
+            counts[night_of(moment)] = counts.get(night_of(moment), 0) + 1
     return [{"date": night.isoformat(), "runs": n} for night, n in sorted(counts.items(), reverse=True)]
 
 
@@ -500,20 +500,28 @@ def overview(status, prs, labels, now, night=None):
     night = night or current
     managed = {m["name"] for m in status["machines"]}
     on_sheet = {m["machine"] for m in sheet["machines"]}
-    # the controller's other machines get rows too (after the sheet's), for the runs on them
+    # the controller's other machines get rows too (after the sheet's), for the runs on them,
+    # and so do machines only the night's runs name (ones the controller doesn't manage)
+    ran_on = {m for pr in runs_of_night(prs or {}, night) if run_result(pr) != "pending"
+              for m in run_machines(pr, labels)}
     sheet = dict(sheet, machines=[dict(m, on_sheet=True) for m in sheet["machines"]] + [
-        {"machine": name, "sheet_name": name, "hardware": "", "on_sheet": False} for name in sorted(managed - on_sheet)])
+        {"machine": name, "sheet_name": name, "hardware": "", "on_sheet": False}
+        for name in sorted((managed | ran_on) - on_sheet)])
     results, unscheduled = match_runs(sheet, prs or {}, labels, night, now)
+    # managed is None when the machine configmap couldn't be read
+    machines = [dict(m, managed=(m["machine"] in managed) if managed else None) for m in sheet["machines"]]
+    if any(u["machine"] == NO_MACHINE for u in unscheduled):
+        machines.append({"machine": NO_MACHINE, "sheet_name": NO_MACHINE, "hardware": "", "on_sheet": False,
+                         "managed": None})
     out = dict(
         data,
-        # managed is None when the machine configmap couldn't be read
-        machines=[dict(m, managed=(m["machine"] in managed) if managed else None) for m in sheet["machines"]],
+        machines=machines,
         slots=sheet["slots"],
         night_end=sheet["night_end"],
         jobs=sheet["jobs"],
         night=night.isoformat(),
         current_night=current.isoformat(),
-        nights=nights_with_runs(sheet, prs or {}, labels, current),
+        nights=nights_with_runs(prs or {}, current),
         runs_known=prs is not None,
         axis=timeline_axis(sheet, results, unscheduled),
         results=results,

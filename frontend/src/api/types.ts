@@ -61,8 +61,11 @@ export interface SheetMachine {
   sheet_name: string;
   hardware: string;
   managed: boolean | null; // null: the machine configmap couldn't be read
-  on_sheet: boolean; // false: one of the controller's machines the sheet doesn't have (a row for its runs)
+  on_sheet: boolean; // false: a machine the sheet doesn't have (the controller's, or one a run names), or NO_MACHINE
 }
+
+/** The row for runs without a machine label (schedule.NO_MACHINE in web.py). */
+export const NO_MACHINE = "no machine label";
 
 export interface Upcoming {
   current: Job | null;

@@ -189,6 +189,13 @@ describe("machine names", () => {
     expect(w.text()).toContain("secret-mac-c-brno");
     expect(mount(SchedulePanel, { props: { schedule: schedule() } }).text()).not.toContain("machine-names.csv");
   });
+
+  it("leaves machines that aren't on the sheet out of that hint", () => {
+    const base = schedule({ controller_only: ["secret-mac-c-brno"] });
+    const azure = { machine: "rhel-azure", sheet_name: "rhel-azure", hardware: "", managed: false, on_sheet: false };
+    const w = mount(SchedulePanel, { props: { schedule: { ...base, machines: [...base.machines, azure] } } });
+    expect(w.text()).toMatch(/on the sheet mac-c; known/);
+  });
 });
 
 describe("search and filter", () => {

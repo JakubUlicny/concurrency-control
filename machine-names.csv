@@ -3,6 +3,7 @@
 # machine configmap's key. Machines not listed here have the same name in both.
 # The dashboard lists the names it can't pair up under the schedule.
 sheet name,controller name
+dev-platform-mac1,secret-mac-1-brno
 dev-platform-mac2,secret-mac-2-brno
 dev-platform-mac3,secret-mac-3-brno
 dev-platform-mac5,secret-mac-5-brno
