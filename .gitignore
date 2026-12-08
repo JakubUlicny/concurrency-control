@@ -1,3 +1,7 @@
 __pycache__/
 .venv/
 .pytest_cache/
+
+# the dashboard: dependencies and the build (make frontend)
+frontend/node_modules/
+web_dist/

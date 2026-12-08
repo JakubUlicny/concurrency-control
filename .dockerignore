@@ -1,0 +1,8 @@
+# Not sent to podman build: the frontend stage installs its own node_modules for Linux and
+# builds web_dist itself; copying the local ones would overwrite them.
+frontend/node_modules
+web_dist
+**/__pycache__
+.venv
+.pytest_cache
+.git

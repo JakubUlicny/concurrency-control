@@ -1,0 +1,67 @@
+/* Colors and sizes. index.html / useTheme set data-theme="light" or "dark" on <html>. */
+:root {
+  --bg: #f6f7f9;
+  --surface: #ffffff;
+  --border: #e3e6eb;
+  --text: #1b1f24;
+  --muted: #5f6873;
+  --accent: #2563eb;
+  --free: #15803d;
+  --free-bg: #e7f6ec;
+  --busy: #b45309;
+  --busy-bg: #fdf1e3;
+  --other: #b91c1c;
+  --other-bg: #fdeaea;
+  --queued: #6d28d9;
+  --queued-bg: #f1ebfd;
+  --log-bg: #fbfbfc;
+  --warn-row: #fff8eb;
+  --err-row: #fff0f0;
+  --bar-bg: #eef1f5;
+  --bar-border: #cfd5dd;
+  /* "now" (the now line and the job in its slot) is ink, so it never looks like a job group */
+  --now: #1b1f24;
+  /* job groups in the schedule (lib/schedule.ts JOB_GROUPS): the dataviz palette's first 3 slots */
+  --group-microshift: #257de0;
+  --group-openshift: #f47230;
+  --group-podman: #00b894;
+  --group-other: #8a939e;
+  --group-tint: 22%; /* how much group color goes into a bar's fill */
+  --row-alt: #fafbfc;
+  --grid: #eceff3;
+  --radius: 10px;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+    --bg: #0f1216;
+    --surface: #171b21;
+    --border: #2a3039;
+    --text: #e6e9ee;
+    --muted: #98a2ae;
+    --accent: #6ea0ff;
+    --free: #4ade80;
+    --free-bg: #12301e;
+    --busy: #fbbf24;
+    --busy-bg: #33260d;
+    --other: #f87171;
+    --other-bg: #3a1616;
+    --queued: #b597ff;
+    --queued-bg: #261b40;
+    --log-bg: #12161b;
+    --warn-row: #2a2210;
+    --err-row: #2d1414;
+    --bar-bg: #222831;
+    --bar-border: #3a424e;
+    --now: #e6e9ee;
+    --group-microshift: #338ced;
+    --group-openshift: #e76624;
+    --group-podman: #00a888;
+    --group-other: #7d8794;
+    --group-tint: 32%;
+    --row-alt: #1a1f26;
+    --grid: #222830;
+    color-scheme: dark;
+}
+

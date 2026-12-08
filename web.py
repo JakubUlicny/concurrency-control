@@ -6,14 +6,17 @@ import threading
 import time
 from datetime import date, datetime, timezone
 
-from flask import Flask, jsonify, render_template, request
+from flask import Flask, jsonify, request, send_from_directory
 
 import configmap
 import log
 import runcmd
 import schedule
 
-app = Flask(__name__)
+# the dashboard, built from frontend/ (make frontend, or the image's build stage):
+# index.html at /, its assets under /static/
+WEB_DIST = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web_dist")
+app = Flask(__name__, static_folder=WEB_DIST, static_url_path="/static")
 
 NAMESPACE = os.environ.get("NAMESPACE", "")
 LABEL_MACHINE_PR = os.environ.get("LABEL_MACHINE_PR")
@@ -271,7 +274,11 @@ def run_failure(name, pr):
 
 @app.route("/")
 def index():
-    return render_template("status.html", namespace=NAMESPACE)
+    if not os.path.exists(os.path.join(WEB_DIST, "index.html")):
+        return ("The dashboard isn't built: run `make frontend` (the API is at /api/status).\n",
+                503, {"Content-Type": "text/plain; charset=utf-8"})
+    # no-cache: a new build's index.html points at new asset names
+    return send_from_directory(WEB_DIST, "index.html", max_age=0)
 
 
 @app.route("/api/status")

@@ -1,0 +1,8 @@
+# pnpm's settings for the dashboard (one package, no workspace).
+# Install scripts of dependencies don't run: pnpm blocks them unless listed in allowBuilds, and none is.
+
+# refuse versions published less than 7 days ago (minutes): most compromised releases are found and pulled within days
+minimumReleaseAge: 10080
+
+# new dependencies go into package.json with their exact version, no ^ ranges
+saveExact: true

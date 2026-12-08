@@ -1,0 +1,72 @@
+/* Page basics and the small building blocks every section uses. Section-specific styles live in their components. */
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+code { font-family: var(--mono); font-size: .92em; }
+h1, h2, h3 { margin: 0; }
+h1 { font-size: 18px; font-weight: 650; }
+h2 { font-size: 15px; font-weight: 600; }
+
+.wrap { max-width: 1280px; margin: 0 auto; padding: 0 16px; }
+
+/* controls */
+.btn, .input {
+  font: inherit;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+}
+.btn { padding: 4px 10px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+.btn:hover { border-color: var(--muted); }
+.input { padding: 5px 9px; min-width: 0; width: 200px; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* text */
+.empty { color: var(--muted); margin: 0; padding: 8px 0; }
+.hint { color: var(--muted); font-size: 12px; }
+.mono { font-family: var(--mono); font-size: 12px; }
+.warn { color: var(--other); }
+.warn::before { content: "\26A0\FE0E"; margin-right: 6px; }
+
+/* tables: rows become stacked cards on phones (cells with data-label show it) */
+.table-scroll { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+th { color: var(--muted); font-weight: 500; font-size: 12px; }
+tr:last-child td { border-bottom: 0; }
+td.mono { overflow-wrap: anywhere; }
+td.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+@media (max-width: 560px) {
+  .input { width: 100%; }
+  thead { display: none; }
+  table, tbody, tr, td { display: block; }
+  tr { padding: 8px 0; border-bottom: 1px solid var(--border); }
+  tr:last-child { border-bottom: 0; }
+  td, tr:last-child td { border: 0; padding: 2px 0; }
+  td[data-label]::before { content: attr(data-label) " "; color: var(--muted); }
+}
+
+/* schedule job groups (lib/schedule.ts JOB_GROUPS): set --g, which bars, swatches and edges use */
+.group-microshift { --g: var(--group-microshift); }
+.group-openshift { --g: var(--group-openshift); }
+.group-podman { --g: var(--group-podman); }
+.group-other { --g: var(--group-other); }
+
+/* a run's outcome (lib/schedule.ts OUTCOME): the symbol carries it, the status color helps */
+.outcome-icon { display: inline-block; min-width: 1em; text-align: center; font-weight: 700; }
+.outcome-icon.succeeded { color: var(--free); }
+.outcome-icon.failed { color: var(--other); }
+.outcome-icon.cancelled, .outcome-icon.missed { color: var(--muted); }
+.outcome-icon.running { color: var(--now); }
+.outcome-icon.pending { color: var(--queued); }
+.outcome-icon.conflict { color: var(--other); }
+.outcome-icon.extra { color: var(--muted); }

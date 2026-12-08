@@ -134,6 +134,25 @@ def test_tail_lines_reads_from_the_end(tmp_path):
     assert web.tail_lines(str(tmp_path / "nope.log"), 3) is None
 
 
-def test_the_page_renders():
+@pytest.fixture
+def web_dist(tmp_path, monkeypatch):
+    """A stand-in for the built dashboard (frontend/ isn't built in tests)."""
+    monkeypatch.setattr(web, "WEB_DIST", str(tmp_path))
+    monkeypatch.setattr(web.app, "static_folder", str(tmp_path))
+    return tmp_path
+
+
+def test_the_built_dashboard_is_served(web_dist):
+    (web_dist / "index.html").write_text('<div id="app"></div><script src="/static/assets/app.js"></script>')
+    (web_dist / "assets").mkdir()
+    (web_dist / "assets" / "app.js").write_text("console.log('hi')")
+    client = web.app.test_client()
+    page = client.get("/")
+    assert page.status_code == 200 and b'id="app"' in page.data
+    assert "max-age=0" in page.headers.get("Cache-Control", "")
+    assert client.get("/static/assets/app.js").data == b"console.log('hi')"
+
+
+def test_an_unbuilt_dashboard_says_how_to_build_it(web_dist):
     resp = web.app.test_client().get("/")
-    assert resp.status_code == 200 and b"Execution log" in resp.data
+    assert resp.status_code == 503 and b"make frontend" in resp.data
