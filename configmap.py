@@ -55,7 +55,7 @@ def append_wait_task(new_elelment):
 
 def get_all_machine_statuses():
     cmd = f"oc get cm {MACHINE_STATUS_CM} -o json"
-    code, out, _ = runcmd.run_cmd(cmd)
+    code, out, err = runcmd.run_cmd(cmd)
     if code == 0 and out.strip() != "null":
         try:
             cm_data = json.loads(out)
@@ -64,7 +64,9 @@ def get_all_machine_statuses():
             logger.error(f"Failed to parse JSON from configmap {MACHINE_STATUS_CM}")
             return {}
     else:
-        logger.error(f"Failed to get configmap {MACHINE_STATUS_CM}")
+        # oc's own message says why: not logged in, token expired, no such configmap, ...
+        reason = (err or out).strip().splitlines()
+        logger.error(f"Failed to get configmap {MACHINE_STATUS_CM}" + (f": {reason[-1]}" if reason else ""))
         return {}
 
 def update_wait_finish_task(wait_finish_list):

@@ -156,3 +156,11 @@ def test_the_built_dashboard_is_served(web_dist):
 def test_an_unbuilt_dashboard_says_how_to_build_it(web_dist):
     resp = web.app.test_client().get("/")
     assert resp.status_code == 503 and b"make frontend" in resp.data
+
+
+def test_a_failed_configmap_read_logs_ocs_reason(monkeypatch, caplog):
+    monkeypatch.setattr(configmap.runcmd, "run_cmd", lambda cmd: (
+        1, "", "error: You must be logged in to the server (Unauthorized)\n"))
+    with caplog.at_level("ERROR", logger=configmap.logger.name):
+        assert configmap.get_all_machine_statuses() == {}
+    assert "Failed to get configmap machine-status: error: You must be logged in to the server (Unauthorized)" in caplog.text
