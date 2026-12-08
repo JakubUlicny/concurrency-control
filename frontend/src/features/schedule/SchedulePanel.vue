@@ -4,12 +4,13 @@ import { api } from "../../api/client";
 import type { Schedule } from "../../api/types";
 import PanelCard from "../../components/ui/PanelCard.vue";
 import { useNow } from "../../composables/useNow";
-import { dayLabel, dayOptions, futureNight, isoDate, localMidnight, nightsForDay, projectDay } from "../../lib/day";
+import { futureNight, isoDate, isTooOld, localMidnight, nightsForDay, projectDay } from "../../lib/day";
 import {
   FILTER_LABEL, FILTER_ORDER, isFiltering, listMachines, tagCounts, type FilterTag, type ScheduleQuery,
 } from "../../lib/schedule";
 import { load, save } from "../../lib/storage";
 import { tzName } from "../../lib/time";
+import DayPicker from "./DayPicker.vue";
 import ScheduleList from "./ScheduleList.vue";
 import ScheduleTimeline from "./ScheduleTimeline.vue";
 
@@ -39,7 +40,6 @@ const picked = ref<string | null>(null); // null: today
 const day = computed(() => picked.value ?? today.value);
 const current = computed(() => props.schedule?.current_night ?? null);
 const hasSlots = computed(() => (props.schedule?.slots.length ?? 0) > 0);
-const days = computed(() => (props.schedule && hasSlots.value ? dayOptions(props.schedule.nights, today.value) : []));
 const pick = (d: string) => (picked.value = d === today.value ? null : d);
 
 // earlier nights, read once: night -> its schedule, or why it couldn't be read
@@ -84,7 +84,8 @@ const subtitle = computed(() => {
   const s = shown.value;
   if (!s?.url_set) return "";
   const parts = [`Your time (${zone.value})`];
-  if (day.value !== today.value) parts.push("what ran that day, against today’s sheet");
+  if (day.value < today.value) parts.push("what ran that day, against today’s sheet");
+  else if (day.value > today.value) parts.push("the sheet’s plan; nothing has run yet");
   if (s.fetched_at) {
     const at = new Date(s.fetched_at * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
     parts.push(`from ${s.source ?? "the sheet"} (GMT), read at ${at}`);
@@ -116,11 +117,13 @@ const unpaired = computed(() => {
   const sheet = s?.machines.filter((m) => m.on_sheet && m.managed === false).map((m) => m.sheet_name) ?? [];
   return sheet.length && s?.controller_only.length ? { sheet, controller: s.controller_only } : null;
 });
+// older than any night the cluster still has runs from: the sheet shows, with no results
+const tooOld = computed(() => day.value < today.value && !!props.schedule && isTooOld(day.value, props.schedule.nights));
 const hasSheet = computed(() => !!shown.value && (shown.value.jobs.length > 0 || shown.value.machines.length > 0));
 </script>
 
 <template>
-  <PanelCard title="Nightly schedule">
+  <PanelCard title="Schedule">
     <template v-if="subtitle || shown?.error" #subtitle>
       {{ subtitle }}
       <span v-if="shown?.error" class="warn-text">
@@ -129,15 +132,7 @@ const hasSheet = computed(() => !!shown.value && (shown.value.jobs.length > 0 ||
     </template>
     <template v-if="schedule?.jobs.length || schedule?.machines.length" #actions>
       <div class="actions">
-        <select
-          v-if="days.length > 1"
-          class="input night"
-          aria-label="Day"
-          :value="day"
-          @change="pick(($event.target as HTMLSelectElement).value)"
-        >
-          <option v-for="d in days" :key="d" :value="d">{{ dayLabel(d, today) }}</option>
-        </select>
+        <DayPicker v-if="hasSlots" :day="day" :today="today" @update:day="pick" />
         <div class="seg" role="group" aria-label="Schedule view">
           <button
             v-for="v in VIEWS"
@@ -185,7 +180,10 @@ const hasSheet = computed(() => !!shown.value && (shown.value.jobs.length > 0 ||
           <button v-if="filtering" type="button" class="btn clear" @click="clearFilter">Clear</button>
         </div>
       </div>
-      <p v-if="!shown.runs_known" class="hint">The PipelineRuns couldn’t be listed, so results are missing.</p>
+      <p v-if="tooOld" class="hint">
+        The cluster no longer keeps PipelineRuns from that day, so there are no results.
+      </p>
+      <p v-else-if="!shown.runs_known" class="hint">The PipelineRuns couldn’t be listed, so results are missing.</p>
       <p v-if="shown.names_error" class="hint warn-text">{{ shown.names_error }}</p>
       <p v-else-if="unpaired" class="hint">
         Machines with no partner: on the sheet <b>{{ unpaired.sheet.join(", ") }}</b>; known to the controller
@@ -201,7 +199,6 @@ const hasSheet = computed(() => !!shown.value && (shown.value.jobs.length > 0 ||
 <style scoped>
 .warn-text { color: var(--other); }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end; min-width: 0; }
-.night { font-size: 13px; padding: 4px 8px; width: auto; max-width: 100%; }
 .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 7px; overflow: hidden; }
 .seg button { font: inherit; font-size: 13px; padding: 4px 12px; border: 0; background: var(--surface); color: var(--muted); cursor: pointer; }
 .seg button + button { border-left: 1px solid var(--border); }

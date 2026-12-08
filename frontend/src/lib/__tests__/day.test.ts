@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { dayLabel, dayOptions, futureNight, nightsForDay, nightShift, projectDay } from "../day";
+import { dayBounds, dayLabel, futureNight, isTooOld, nightsForDay, nightShift, projectDay } from "../day";
 import { NO_MACHINE } from "../../api/types";
 import { EVENING, heldConflict, MORNING, run, schedule } from "../../test/fixtures";
 
@@ -42,10 +42,13 @@ describe("in Brno (GMT+1 in winter)", () => {
     expect(day.axis).toEqual({ start: 0, end: 24 * 60 });
   });
 
-  it("offers the days of the nights with runs, up to today", () => {
+  it("labels days, and knows which ones the cluster no longer has runs from", () => {
     inZone("Europe/Prague");
-    const nights = [{ date: "2026-12-06", runs: 3 }, { date: "2026-12-05", runs: 2 }];
-    expect(dayOptions(nights, "2026-12-07")).toEqual(["2026-12-07", "2026-12-06", "2026-12-05"]);
+    const nights = [{ date: "2026-12-07", runs: 0 }, { date: "2026-12-06", runs: 3 }, { date: "2026-12-05", runs: 2 }];
+    expect(isTooOld("2026-12-05", nights)).toBe(false); // its 23:00 on is the night of the 5th
+    expect(isTooOld("2026-12-04", nights)).toBe(true);
+    expect(dayBounds("2026-12-07")).toEqual({ min: "2026-09-08", max: "2026-12-21" });
+    expect(dayLabel("2026-12-08", "2026-12-07", "en-GB")).toBe("Tomorrow · Tue 8 Dec");
     expect(dayLabel("2026-12-07", "2026-12-07", "en-GB")).toBe("Today · Mon 7 Dec");
     expect(dayLabel("2026-12-06", "2026-12-07", "en-GB")).toBe("Yesterday · Sun 6 Dec");
     expect(dayLabel("2026-12-04", "2026-12-07", "en-GB")).toBe("Fri 4 Dec");

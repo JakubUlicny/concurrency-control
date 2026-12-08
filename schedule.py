@@ -1,4 +1,4 @@
-"""The QE group's nightly machine schedule: timesheet.csv, exported from a Google Sheet.
+"""The QE group's machine schedule: timesheet.csv, exported from a Google Sheet.
 
 The sheet is a timetable that repeats every night: a row per machine, a column
 per start time (GMT, e.g. 22:00, 22:30, ... past midnight to 08:30), and in each

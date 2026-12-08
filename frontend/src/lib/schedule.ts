@@ -40,7 +40,8 @@ export function groupsInUse(schedule: Schedule): JobGroupKey[] {
 
 /** A night other than the current one: everything on it is over, and it has no conflicts. */
 export function isPastNight(schedule: Schedule): boolean {
-  return !!schedule.night && !!schedule.current_night && schedule.night !== schedule.current_night;
+  // ISO dates compare as strings; a day ahead isn't past (its slots haven't come yet)
+  return !!schedule.night && !!schedule.current_night && schedule.night < schedule.current_night;
 }
 
 export function jobState(schedule: Schedule, job: Job): JobState {

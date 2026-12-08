@@ -102,27 +102,68 @@ describe("past runs", () => {
     expect(w.find(".legend").text()).toContain("Not on the schedule");
   });
 
-  it("reads the nights an earlier day needs once it's picked, and goes back to today", async () => {
+  const prev = (w: ReturnType<typeof mount>) => w.find('button[aria-label="Previous day"]');
+  const next = (w: ReturnType<typeof mount>) => w.find('button[aria-label="Next day"]');
+  const dateInput = (w: ReturnType<typeof mount>) => w.find('input[type="date"]');
+
+  it("‹ reads the nights an earlier day needs, once, and Today goes back", async () => {
     const lastNight = schedule({ night: "2026-12-05", now_minute: null, in_night: false, results: {} });
     const asked = stubFetch({ "api/schedule?night=2026-12-05": lastNight });
     const w = mount(SchedulePanel, { props: { schedule: withResults() } });
-    const select = w.find("select");
-    expect(select.findAll("option").map((o) => o.text())).toEqual(["Today · Mon, Dec 7", "Yesterday · Sun, Dec 6"]);
+    expect(w.find(".date").text()).toContain("Today · Mon, Dec 7");
+    expect(w.find(".today").exists()).toBe(false);
 
-    await select.setValue("2026-12-06");
+    await prev(w).trigger("click");
     await flushPromises();
+    expect(w.find(".date").text()).toContain("Yesterday · Sun, Dec 6");
     expect(asked).toEqual(["api/schedule?night=2026-12-05"]);
     expect(w.text()).toContain("what ran that day");
     expect(w.find(".now-line").exists()).toBe(false);
     expect(w.findAll(".bar.past")).toHaveLength(3);
 
-    await select.setValue("2026-12-07");
+    await w.find(".today").trigger("click");
     expect(w.find(".now-line").exists()).toBe(true);
+    expect(w.find(".date").text()).toContain("Today");
     expect(asked).toHaveLength(1); // the current night comes from the dashboard's polling
   });
 
-  it("has no picker when there's no earlier day", () => {
-    expect(mount(SchedulePanel, { props: { schedule: schedule() } }).find("select").exists()).toBe(false);
+  it("› shows a day ahead from the sheet alone, without asking web.py", async () => {
+    const asked = stubFetch({});
+    const w = mount(SchedulePanel, { props: { schedule: withResults() } });
+    await next(w).trigger("click");
+    await flushPromises();
+    expect(w.find(".date").text()).toContain("Tomorrow · Tue, Dec 8");
+    expect(w.text()).toContain("the sheet’s plan; nothing has run yet");
+    expect(w.findAll(".bar")).toHaveLength(3);
+    expect(w.find(".bar .outcome-icon").exists()).toBe(false);
+    expect(asked).toEqual([]);
+  });
+
+  it("the calendar jumps to a day; one older than the cluster keeps says so", async () => {
+    stubFetch({ "api/schedule?night=2026-12-01": schedule({ night: "2026-12-01", now_minute: null, in_night: false }) });
+    const w = mount(SchedulePanel, { props: { schedule: withResults() } });
+    expect(dateInput(w).attributes("min")).toBe("2026-09-08");
+    expect(dateInput(w).attributes("max")).toBe("2026-12-21");
+    await dateInput(w).setValue("2026-12-02");
+    await flushPromises();
+    expect(w.find(".date").text()).toContain("Wed, Dec 2");
+    expect(w.text()).toContain("The cluster no longer keeps PipelineRuns from that day");
+  });
+
+  it("the arrows stop at the picker's bounds", async () => {
+    stubFetch({});
+    const w = mount(SchedulePanel, { props: { schedule: withResults() } });
+    await dateInput(w).setValue("2026-12-21");
+    expect(next(w).attributes("disabled")).toBeDefined();
+    await dateInput(w).setValue("2026-09-08");
+    expect(prev(w).attributes("disabled")).toBeDefined();
+    expect(next(w).attributes("disabled")).toBeUndefined();
+    await dateInput(w).setValue("2027-06-01"); // past the max: ignored
+    expect(w.find(".date").text()).toContain("Sep 8");
+  });
+
+  it("is titled Schedule, not only nightly", () => {
+    expect(mount(SchedulePanel, { props: { schedule: schedule() } }).find("h2").text()).toBe("Schedule");
   });
 
   it("asks why a run failed only when someone opens it, once", async () => {

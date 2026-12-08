@@ -51,16 +51,20 @@ export function nightsForDay(day: string): string[] {
   return [-2, -1, 0, 1].map((k) => addDays(day, k)).filter((night) => overlapsDay(night, day));
 }
 
-/** The local days a night touches. */
-export function daysOfNight(night: string): string[] {
-  return [-1, 0, 1, 2].map((k) => addDays(night, k)).filter((day) => overlapsDay(night, day));
+/** How far the day picker goes: back past what the cluster keeps (the sheet still shows), and ahead. */
+export const DAYS_BACK = 90;
+export const DAYS_AHEAD = 14;
+
+export function dayBounds(today: string): { min: string; max: string } {
+  return { min: addDays(today, -DAYS_BACK), max: addDays(today, DAYS_AHEAD) };
 }
 
-/** The days to pick from, newest first: today, and the days of the nights that have runs. */
-export function dayOptions(nights: NightOption[], today: string): string[] {
-  const days = new Set([today]);
-  for (const n of nights) for (const d of daysOfNight(n.date)) if (d <= today) days.add(d);
-  return [...days].sort().reverse();
+/** Whether a day is older than every night the cluster still has PipelineRuns from (nights is
+ * Schedule.nights: tonight, and the nights that have runs). Such a day shows the sheet, no results. */
+export function isTooOld(day: string, nights: NightOption[]): boolean {
+  if (!nights.length) return false;
+  const oldest = nights.map((n) => n.date).sort()[0]!;
+  return nightsForDay(day).every((night) => night < oldest);
 }
 
 /** "Today · Mon, 7 Dec", "Yesterday · Sun, 6 Dec", "Fri, 4 Dec" (in the viewer's locale). */
@@ -68,6 +72,7 @@ export function dayLabel(day: string, today: string, locale?: string): string {
   const name = localMidnight(day).toLocaleDateString(locale, { weekday: "short", day: "numeric", month: "short" });
   if (day === today) return `Today · ${name}`;
   if (day === addDays(today, -1)) return `Yesterday · ${name}`;
+  if (day === addDays(today, 1)) return `Tomorrow · ${name}`;
   return name;
 }
 
