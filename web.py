@@ -10,6 +10,7 @@ from flask import Flask, jsonify, request, send_from_directory
 
 import configmap
 import log
+import probe
 import runcmd
 import schedule
 
@@ -192,6 +193,7 @@ def build_status(prs):
             "name": pr["name"],
             "created": pr.get("created"),
             "machines": [{"name": m, "status": machines.get(m)} for m in wanted],
+            "held": hold_reason(wanted, machines),
         })
     pending.sort(key=lambda p: p["created"] or "")
 
@@ -200,13 +202,27 @@ def build_status(prs):
         "task_label": LABEL_TASK,
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "machines": [
-            {"name": name, "status": status, "held_by": holders.get(name)}
+            {"name": name, "status": status, "held_by": holders.get(name), "check": probe.last(name)}
             for name, status in sorted(machines.items())
         ],
+        # whether the machines are looked into over SSH, and whether that holds runs (probe.py)
+        "checks": {"on": probe.running, "interval": probe.PROBE_INTERVAL, "hold": probe.PROBE_HOLD},
         "runs": sorted(runs.values(), key=lambda r: r["start"] or ""),
         "pending": pending,
         "errors": errors,
     }
+
+
+def hold_reason(wanted, statuses):
+    """Why the controller holds a pending run although the configmap has its machines free:
+    the last check found one of them in use (probe.hold_reason, as the controller asks it)."""
+    if not probe.PROBE_HOLD or not wanted or any(statuses.get(m) != "free" for m in wanted):
+        return None
+    for m in wanted:
+        result = probe.last(m)
+        if result and result["in_use"]:
+            return "{} looks in use: {}".format(m, result["why"])
+    return None
 
 
 def cached_state():

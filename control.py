@@ -3,6 +3,7 @@ import runcmd
 import json 
 import time 
 import inform
+import probe
 from log import logger
 import configmap
 
@@ -143,6 +144,11 @@ def monitor_pending_run():
             use_second_machine = True
         
         if status1 == "free" and status2 == "free":
+            # the configmap says free; make sure nothing else is running there
+            held = probe.hold_reason([machine1, machine2] if use_second_machine else [machine1])
+            if held:
+                logger.info(f"pipelinerun {pend} waits: {held}")
+                continue
             logger.info(f"machine {machine1} is available")
             inform.set_inform_message(machine1, pend)
             change_machine_status(machine1, "busy")
@@ -215,6 +221,8 @@ if __name__ == "__main__":
     web_thread.start()
 
     set_project()
+    if probe.PROBE_INTERVAL > 0:
+        probe.start_background(lambda: sorted(configmap.get_all_machine_statuses()))
     
     while True:
         monitor_task()

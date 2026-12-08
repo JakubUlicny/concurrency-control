@@ -44,3 +44,31 @@ describe("MachineCard", () => {
     expect(mount(MachineCard, { props: props({ hasConflict: true }) }).find(".warn").text()).toContain("Conflicts with the schedule");
   });
 });
+
+describe("MachineCard: what's seen on the machine", () => {
+  const check = (over = {}) => ({
+    checked_at: "2026-12-04T01:45:00Z", in_use: false, sessions: 0, vms: [], why: null, error: null, ...over,
+  });
+
+  it("warns when the configmap says free but tests are running there", () => {
+    const card = mount(MachineCard, {
+      props: props({ machine: { ...machine("mac-a", "free"), check: check({ in_use: true, vms: ["vfkit"], why: "running: vfkit" }) } }),
+    });
+    expect(card.find(".seen.warn").text()).toBe("Not free: running: vfkit · checked 3m ago");
+  });
+
+  it("a busy machine in use is no surprise; an idle one says so", () => {
+    const busy = { ...machine("mac-a", "busy", "run-a"), check: check({ in_use: true, sessions: 1, why: "1 pipeline SSH session" }) };
+    const text = mount(MachineCard, { props: props({ machine: busy }) }).find(".seen");
+    expect(text.text()).toContain("In use: 1 pipeline SSH session");
+    expect(text.classes()).not.toContain("warn");
+    expect(mount(MachineCard, { props: props({ machine: { ...machine("mac-a", "free"), check: check() } }) }).text())
+      .toContain("Nothing running there · checked 3m ago");
+  });
+
+  it("says when it couldn't look, and shows nothing before the first check", () => {
+    const err = { ...machine("mac-a", "free"), check: check({ in_use: null, sessions: null, error: "couldn't check: timed out" }) };
+    expect(mount(MachineCard, { props: props({ machine: err }) }).text()).toContain("Couldn’t look into it: timed out");
+    expect(mount(MachineCard, { props: props() }).find(".seen").exists()).toBe(false);
+  });
+});

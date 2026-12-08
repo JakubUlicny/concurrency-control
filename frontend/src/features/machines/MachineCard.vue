@@ -15,6 +15,23 @@ const props = defineProps<{
 
 const kind = computed(() => statusKind(props.machine.status));
 const held = computed(() => props.machine.held_by);
+
+// what the controller found on the machine itself, beside what the configmap says
+const check = computed(() => props.machine.check ?? null);
+const seen = computed(() => {
+  const c = check.value;
+  if (!c) return null;
+  const when = ago(c.checked_at, props.now);
+  const at = when ? ` · checked ${when} ago` : "";
+  if (c.error) return { text: `Couldn’t look into it: ${c.error.replace(/^couldn't check: /, "")}`, warn: false, at };
+  if (c.in_use) {
+    // the configmap says free (or something else) while tests are running there: that's the surprise
+    const surprise = props.machine.status !== "busy";
+    return { text: `${surprise ? "Not free: " : "In use: "}${c.why}`, warn: surprise, at };
+  }
+  if (c.in_use === false) return { text: props.machine.status === "busy" ? "Nothing running there right now" : "Nothing running there", warn: false, at };
+  return { text: `No test VM running; can’t tell its SSH sessions apart`, warn: false, at };
+});
 </script>
 
 <template>
@@ -41,6 +58,10 @@ const held = computed(() => props.machine.held_by);
       at {{ yourTime(upcoming.next.start_minute) }} (in {{ duration(upcoming.minutes_until) }})
     </div>
 
+    <div v-if="seen" class="meta seen" :class="{ warn: seen.warn }">
+      {{ seen.text }}<span class="at">{{ seen.at }}</span>
+    </div>
+
     <div v-if="hasConflict" class="meta warn">Conflicts with the schedule, see above</div>
   </div>
 </template>
@@ -55,4 +76,6 @@ const held = computed(() => props.machine.held_by);
 .meta { margin-top: 6px; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 .meta.warn { color: var(--other); }
 .strong { color: var(--text); }
+.seen .at { color: var(--muted); font-weight: 400; }
+.seen.warn { font-weight: 600; }
 </style>

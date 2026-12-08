@@ -11,10 +11,21 @@ export interface HeldBy {
   start: string | null; // ISO time the run started
 }
 
+/** What the controller found when it last looked into the machine over SSH (probe.py). */
+export interface MachineCheck {
+  checked_at: string;
+  in_use: boolean | null; // null: couldn't tell (see error, or sessions null)
+  sessions: number | null; // other pipeline SSH sessions; null when they can't be told
+  vms: string[]; // test VM processes running
+  why: string | null; // "1 pipeline SSH session; running: vfkit"
+  error: string | null; // "couldn't check: ..."
+}
+
 export interface Machine {
   name: string;
   status: string; // "free" | "busy" | anything else someone set by hand
   held_by: HeldBy | null;
+  check?: MachineCheck | null; // null until it's been looked into (never, when web.py runs alone)
 }
 
 export interface Run {
@@ -28,6 +39,7 @@ export interface PendingRun {
   name: string;
   created: string | null;
   machines: { name: string; status: string | null }[]; // what its labels ask for
+  held?: string | null; // why the controller holds it although its machines are free: one looks in use
 }
 
 export interface Status {
@@ -38,6 +50,7 @@ export interface Status {
   runs: Run[];
   pending: PendingRun[];
   errors: string[];
+  checks?: { on: boolean; interval: number; hold: boolean }; // looking into the machines over SSH
 }
 
 // -------------------------------------------------------------- /api/schedule

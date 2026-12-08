@@ -28,6 +28,7 @@ function clash(run: string) {
             <td class="mono">
               {{ p.name }}
               <div v-if="clash(p.name)" class="hint warn">Could take the {{ yourTime(clash(p.name)!.start_minute) }} slot</div>
+              <div v-if="p.held" class="hint warn">Held: {{ p.held }}</div>
             </td>
             <td>
               <template v-if="p.machines.length">
