@@ -424,7 +424,46 @@ def test_nights_lists_the_ones_with_runs_newest_first():
         {"date": "2026-12-06", "runs": 0}, {"date": "2026-12-05", "runs": 1}, {"date": "2026-12-04", "runs": 2}]
 
 
-# ---------------- machines off the sheet ----------------
+# ---------------- machine names ----------------
+
+def test_machine_names_file():
+    text = ("# comment\nsheet name,controller name\n\n"
+            "dev-platform-mac7 , secret-mac-7-brno\nrhel-brno,rhel-brno\n")
+    assert schedule.parse_names(text) == {"dev-platform-mac7": "secret-mac-7-brno", "rhel-brno": "rhel-brno"}
+    with pytest.raises(ValueError):
+        schedule.parse_names("dev-platform-mac7\n")
+
+
+@pytest.mark.parametrize("value,path", [(None, "local"), ("", None), ("/etc/names.csv", "/etc/names.csv")])
+def test_machine_names_setting(value, path, monkeypatch):
+    monkeypatch.setattr(schedule, "LOCAL_NAMES", "local")
+    monkeypatch.setattr(schedule.os.path, "exists", lambda p: p == "local")
+    assert schedule.names_path_from_env(value) == path
+
+
+@pytest.fixture
+def names_file(tmp_path, monkeypatch):
+    path = tmp_path / "machine-names.csv"
+    path.write_text("sheet name,controller name\nmac-a,secret-mac-a-brno\n")
+    monkeypatch.setattr(schedule, "MACHINE_NAMES", str(path))
+    schedule._names_cache.update(mtime=None, names={}, error=None)
+    return path
+
+
+def test_the_sheet_speaks_the_controllers_names(sheet_text, names_file):
+    st = status({"secret-mac-a-brno": ("busy", "adhoc-test-1"), "secret-mac-z": ("free", None)})
+    runs = prs(pr("nightly-pde2e-applehv-mac-a-1", "secret-mac-a-brno", start=(6, 22, 1), end=(6, 22, 20), cond="True"))
+    data = schedule.overview(st, runs, LABELS, utc(7, 1, 40))
+    mac_a = data["machines"][0]
+    assert (mac_a["machine"], mac_a["sheet_name"], mac_a["managed"]) == ("secret-mac-a-brno", "mac-a", True)
+    assert kinds(data["conflicts"]) == [("held", "secret-mac-a-brno")]  # as the machine cards name it
+    assert "secret-mac-a-brno" in data["upcoming"]
+    assert data["results"]["secret-mac-a-brno|{}".format(EVENING)]["name"] == "nightly-pde2e-applehv-mac-a-1"
+    assert data["controller_only"] == ["secret-mac-z"]
+    assert data["names_error"] is None
+    # the controller's machine that isn't on the sheet gets a row of its own, after the sheet's
+    assert [(m["machine"], m["on_sheet"]) for m in data["machines"]][-2:] == [("linux-a", True), ("secret-mac-z", False)]
+
 
 def test_runs_on_machines_off_the_sheet_show_as_unscheduled(sheet_text):
     st = status({"mac-a": ("free", None), "mac-10": ("free", None)})
@@ -432,6 +471,13 @@ def test_runs_on_machines_off_the_sheet_show_as_unscheduled(sheet_text):
     data = schedule.overview(st, runs, LABELS, utc(7, 1, 40))
     assert [(u["machine"], u["run"]["name"], u["run"]["result"]) for u in data["unscheduled"]] == [
         ("mac-10", "kde2e-mac10-nightly-202612062100", "failed")]
+
+
+def test_a_broken_names_file_is_reported(sheet_text, names_file):
+    names_file.write_text("just-one-column\n")
+    data = schedule.overview(status({}), {}, LABELS, utc(7, 12))
+    assert "machine-names.csv" in data["names_error"]
+    assert data["machines"][0]["machine"] == "mac-a"
 
 
 # ---------------- overview & endpoint ----------------

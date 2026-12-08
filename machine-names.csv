@@ -1,0 +1,16 @@
+# The schedule's machine names (timesheet.csv's first column, without the "(x64)" note),
+# paired with the controller's: the PipelineRuns' machine label, which is also the
+# machine configmap's key. Machines not listed here have the same name in both.
+# The dashboard lists the names it can't pair up under the schedule.
+sheet name,controller name
+dev-platform-mac2,secret-mac-2-brno
+dev-platform-mac3,secret-mac-3-brno
+dev-platform-mac5,secret-mac-5-brno
+dev-platform-mac6,secret-mac-6-brno
+dev-platform-mac7,secret-mac-7-brno
+dev-platform-mac8,secret-mac-8-brno
+dev-platform-mac9,secret-mac-9-brno
+rhel-brno,secret-rhel-1-brno
+rhel-blr,secret-rhel-1-blr
+windows-brno,secret-windows-1-brno
+windows-blr,secret-windows-1-blr

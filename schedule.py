@@ -16,6 +16,11 @@ SCHEDULE_URL="" turns the schedule off. The controller never signs in to Google.
 The source is read again every CACHE_SECONDS; when a read fails, the last good
 copy stays in use, marked with an error.
 
+The sheet names machines its own way ("dev-platform-mac7"); the controller knows
+them by their PipelineRun label / machine configmap key ("secret-mac-7-brno").
+machine-names.csv next to this file pairs them up (MACHINE_NAMES: another path,
+"" for none); a machine that isn't in it has the same name in both.
+
 Parsing is ported from the machines-host-keys branch; conflicts() is new.
 """
 import csv
@@ -44,6 +49,7 @@ def source_from_env(value):
 
 
 SCHEDULE_URL = source_from_env(os.environ.get("SCHEDULE_URL"))
+LOCAL_NAMES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "machine-names.csv")
 CACHE_SECONDS = 300
 RETRY_SECONDS = 60
 FETCH_TIMEOUT = 10
@@ -279,6 +285,58 @@ def conflicts(sheet, status, now, ahead=WARN_AHEAD_MINUTES):
     return found
 
 
+# --------------------------------------------------------- machine names
+
+def names_path_from_env(value):
+    """The machine name map to read: MACHINE_NAMES as given, machine-names.csv when it's
+    unset (if it exists), or None when it's set to ""."""
+    if value is None:
+        return LOCAL_NAMES if os.path.exists(LOCAL_NAMES) else None
+    return value.strip() or None
+
+
+MACHINE_NAMES = names_path_from_env(os.environ.get("MACHINE_NAMES"))
+_names_cache = {"mtime": None, "names": {}, "error": None}
+
+
+def parse_names(text):
+    """sheet name -> controller name, from "sheet name,controller name" lines.
+    Blank lines and lines starting with # are skipped; so is a header row."""
+    names = {}
+    for row in csv.reader(text.splitlines()):
+        cells = [c.strip() for c in row]
+        if not cells or not cells[0] or cells[0].startswith("#"):
+            continue
+        if len(cells) < 2 or not cells[1]:
+            raise ValueError("expected \"sheet name,controller name\", got {!r}".format(",".join(row)))
+        if cells[0].lower() == "sheet name":
+            continue
+        names[cells[0]] = cells[1]
+    return names
+
+
+def machine_names():
+    """({sheet name: controller name}, error or None); read again when the file changes."""
+    if not MACHINE_NAMES:
+        return {}, None
+    try:
+        mtime = os.path.getmtime(MACHINE_NAMES)
+        if mtime != _names_cache["mtime"]:
+            with open(MACHINE_NAMES, encoding="utf-8-sig") as f:
+                _names_cache.update(names=parse_names(f.read()), mtime=mtime, error=None)
+    except (OSError, ValueError) as e:
+        _names_cache.update(mtime=None, error="can't read the machine names ({}): {}".format(
+            os.path.basename(MACHINE_NAMES), e))
+    return _names_cache["names"], _names_cache["error"]
+
+
+def with_controller_names(sheet, names):
+    """The sheet with each machine under the controller's name; sheet_name keeps the sheet's."""
+    def rename(item):
+        return dict(item, machine=names.get(item["machine"], item["machine"]), sheet_name=item["machine"])
+    return dict(sheet, machines=[rename(m) for m in sheet["machines"]], jobs=[rename(j) for j in sheet["jobs"]])
+
+
 # -------------------------------------------------------------- history
 
 def parse_time(value):
@@ -420,7 +478,7 @@ def nights_with_runs(sheet, prs, labels, current):
 EMPTY_NIGHT = {"machines": [], "slots": [], "night_end": None, "jobs": [], "now_minute": None,
                "in_night": False, "upcoming": {}, "conflicts": [], "night": None, "current_night": None,
                "nights": [], "runs_known": False, "axis": None, "results": {}, "unscheduled": [],
-               "controller_only": []}
+               "controller_only": [], "names_error": None}
 
 
 def overview(status, prs, labels, now, night=None):
@@ -429,18 +487,22 @@ def overview(status, prs, labels, now, night=None):
     status is web.build_status()'s result; prs web.get_pipelineruns()' (None when the
     PipelineRuns couldn't be listed); labels the machine label names; now an aware datetime.
     Without night it's the current night, with its conflicts and what's next; a past night
-    (a date) gets what ran on it instead, against today's sheet."""
+    (a date) gets what ran on it instead, against today's sheet. Machines are named the
+    controller's way throughout (see machine_names()), with the sheet's name alongside."""
     data = get()
     sheet = data.pop("sheet")
     current = night_of(now)
+    names, names_error = machine_names()
     if not sheet:
-        return dict(data, **dict(EMPTY_NIGHT, night=current.isoformat(), current_night=current.isoformat()))
+        return dict(data, **dict(EMPTY_NIGHT, night=current.isoformat(), current_night=current.isoformat(),
+                                 names_error=names_error))
+    sheet = with_controller_names(sheet, names)
     night = night or current
     managed = {m["name"] for m in status["machines"]}
     on_sheet = {m["machine"] for m in sheet["machines"]}
     # the controller's other machines get rows too (after the sheet's), for the runs on them
     sheet = dict(sheet, machines=[dict(m, on_sheet=True) for m in sheet["machines"]] + [
-        {"machine": name, "hardware": "", "on_sheet": False} for name in sorted(managed - on_sheet)])
+        {"machine": name, "sheet_name": name, "hardware": "", "on_sheet": False} for name in sorted(managed - on_sheet)])
     results, unscheduled = match_runs(sheet, prs or {}, labels, night, now)
     out = dict(
         data,
@@ -456,8 +518,10 @@ def overview(status, prs, labels, now, night=None):
         axis=timeline_axis(sheet, results, unscheduled),
         results=results,
         unscheduled=unscheduled,
-        # the controller's machines the sheet doesn't name
+        # the controller's machines the sheet doesn't name: with "not managed" rows, a sign
+        # that machine-names.csv is missing a pair
         controller_only=sorted(managed - on_sheet),
+        names_error=names_error,
     )
     if night != current:
         return dict(out, now_minute=None, in_night=False, upcoming={}, conflicts=[])

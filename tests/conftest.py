@@ -21,6 +21,7 @@ os.environ.update({
 })
 # off by default, so tests never read the repo's timesheet.csv; tests set their own source
 os.environ["SCHEDULE_URL"] = ""
+os.environ["MACHINE_NAMES"] = ""  # nor the repo's machine-names.csv
 (TMP / "kubeconfig").write_text("")
 # an oc on PATH that always fails, in case a call slips past a stub
 (TMP / "bin").mkdir()
