@@ -11,6 +11,7 @@ the evening past midnight, the job that starts there in each cell) with made-up 
     linux-a      22:30 nightly-microshift-linux-amd64 | 2:00 rhbpd-e2e
 """
 import time
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -21,12 +22,36 @@ import web
 FIXTURE = Path(__file__).parent / "schedule.csv"
 EVENING = 22 * 60          # 22:00 on the night's first day
 MORNING = 24 * 60          # 00:00, the morning after
+NIGHT = date(2026, 12, 6)  # the night tests look at, from the evening of Dec 6
+LABELS = ["machine", "task-machine"]
+
+
+def utc(day, hour, minute=0):
+    return datetime(2026, 12, day, hour, minute, tzinfo=timezone.utc)
+
+
+def stamp(day, hour, minute=0):
+    return utc(day, hour, minute).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def pr(name, machine=None, start=None, end=None, cond=None, reason=None, created=None, pending=False, **labels):
+    """A web.get_pipelineruns() entry; start/end/created are (day, hour, minute)."""
+    if machine:
+        labels["machine"] = machine
+    return {"name": name, "labels": labels, "spec_status": "PipelineRunPending" if pending else None,
+            "created": stamp(*(created or start or (6, 12))), "start": stamp(*start) if start else None,
+            "end": stamp(*end) if end else None, "cond_status": cond, "reason": reason, "message": None}
+
+
+def prs(*runs):
+    return {r["name"]: r for r in runs}
 
 
 @pytest.fixture(autouse=True)
 def fresh_caches():
     schedule._cache.update(at=0.0, sheet=None, tried=0.0, error=None)
-    web._status_cache.update(at=0.0, data=None)
+    web._status_cache.update(at=0.0, data=None, prs=None)
+    web._failures.clear()
 
 
 @pytest.fixture
@@ -205,16 +230,20 @@ def test_a_failed_first_fetch_isnt_retried_on_every_request(monkeypatch):
 
 # ---------------- now ----------------
 
-@pytest.mark.parametrize("utc,expected", [
-    ((22, 0), (EVENING, True)),
-    ((23, 59), (EVENING + 119, True)),
-    ((1, 0), (MORNING + 60, True)),        # past midnight: on the axis after 24:00
-    ((3, 29), (MORNING + 209, True)),      # just before the night ends
-    ((3, 30), (3 * 60 + 30, False)),       # the night is over; tonight is ahead
-    ((12, 0), (12 * 60, False)),
+@pytest.mark.parametrize("moment,night", [
+    (utc(6, 22), NIGHT),
+    (utc(7, 2, 10), NIGHT),            # past midnight: still the night of the 6th
+    (utc(7, 11, 59), NIGHT),
+    (utc(7, 12), date(2026, 12, 7)),   # from noon on, it's the next night's afternoon
+    (utc(6, 12), NIGHT),
 ])
-def test_night_minute(utc, expected):
-    assert schedule.night_minute(parsed(), utc[0] * 60 + utc[1]) == expected
+def test_nights_run_noon_to_noon(moment, night):
+    assert schedule.night_of(moment) == night
+
+
+def test_minutes_on_the_nights_axis():
+    assert schedule.minute_on(NIGHT, utc(6, 22)) == EVENING
+    assert schedule.minute_on(NIGHT, utc(7, 1)) == MORNING + 60
 
 
 def test_upcoming_finds_the_current_slot_and_the_next_job():
@@ -292,31 +321,238 @@ def test_machines_the_controller_doesnt_manage_are_skipped():
     assert schedule.conflicts(parsed(), status({}), ONE_FORTY) == []
 
 
+# ---------------- history ----------------
+
+@pytest.mark.parametrize("run,result", [
+    (pr("r", cond="True", reason="Succeeded"), "succeeded"),
+    (pr("r", cond="True", reason="Completed"), "succeeded"),
+    (pr("r", cond="False", reason="Failed"), "failed"),
+    (pr("r", cond="False", reason="PipelineRunTimeout"), "failed"),
+    (pr("r", cond="False", reason="Cancelled"), "cancelled"),
+    (pr("r", cond="False", reason="StoppedRunFinally"), "cancelled"),
+    (pr("r", cond="Unknown", reason="Running", start=(6, 22)), "running"),
+    (pr("r", pending=True), "pending"),
+])
+def test_run_results(run, result):
+    assert schedule.run_result(run) == result
+
+
+def match(runs, now=utc(7, 10)):
+    return schedule.match_runs(parsed(), runs, LABELS, NIGHT, now)
+
+
+def test_runs_fill_their_slots():
+    results, unscheduled = match(prs(
+        pr("nightly-ocp-darwin-amd64-x7k2p", "mac-a", start=(7, 2, 3), end=(7, 2, 40), cond="False", reason="Failed"),
+        pr("nightly-pde2e-applehv-mac-a-q1", "mac-a", start=(6, 22, 1), end=(6, 22, 29), cond="True"),
+    ))
+    ocp = results["mac-a|{}".format(MORNING + 120)]
+    assert ocp["name"] == "nightly-ocp-darwin-amd64-x7k2p" and ocp["result"] == "failed"
+    assert (ocp["start_minute"], ocp["end_minute"]) == (MORNING + 123, MORNING + 160)
+    assert results["mac-a|{}".format(EVENING)]["result"] == "succeeded"
+    assert len(results) == 2 and unscheduled == []
+
+
+def test_a_run_on_another_machine_doesnt_fill_the_slot():
+    results, unscheduled = match(prs(pr("rhbpd-e2e-abc", "mac-a", start=(7, 2), cond="True", end=(7, 3))))
+    assert results == {}
+    assert [(u["machine"], u["run"]["name"]) for u in unscheduled] == [("mac-a", "rhbpd-e2e-abc")]
+
+
+def test_the_same_job_on_two_machines_gets_a_run_each():
+    sheet = parsed()
+    first = next(j for j in sheet["jobs"] if j["machine"] == "mac-a")
+    sheet["jobs"].append(dict(first, machine="mac-c", hardware="x64"))  # mac-a's 22:00 job on mac-c too
+    runs = prs(pr("nightly-pde2e-applehv-mac-a-1", "mac-a", start=(6, 22, 2), cond="True", end=(6, 22, 20)),
+               pr("nightly-pde2e-applehv-mac-a-2", "mac-c", start=(6, 22, 5), cond="True", end=(6, 22, 20)))
+    results, _ = schedule.match_runs(sheet, runs, LABELS, NIGHT, utc(7, 10))
+    assert results["mac-a|{}".format(EVENING)]["name"].endswith("-1")
+    assert results["mac-c|{}".format(EVENING)]["name"].endswith("-2")
+
+
+def test_the_run_closest_to_the_slot_wins_and_the_other_is_unscheduled():
+    results, unscheduled = match(prs(
+        pr("rhbpd-e2e-early", "linux-a", start=(6, 23), end=(6, 23, 30), cond="True"),
+        pr("rhbpd-e2e-ontime", "linux-a", start=(7, 2, 1), end=(7, 2, 30), cond="True"),
+    ))
+    assert results["linux-a|{}".format(MORNING + 120)]["name"] == "rhbpd-e2e-ontime"
+    assert [u["run"]["name"] for u in unscheduled] == ["rhbpd-e2e-early"]
+
+
+def test_a_run_without_machine_labels_matches_on_its_name():
+    results, unscheduled = match(prs(pr("rhbpd-e2e-nolabel", start=(7, 2, 1), cond="True", end=(7, 2, 9))))
+    assert results["linux-a|{}".format(MORNING + 120)]["name"] == "rhbpd-e2e-nolabel"
+    assert unscheduled == []
+
+
+def test_unscheduled_runs_are_the_nights_on_the_sheets_machines():
+    results, unscheduled = match(prs(
+        pr("adhoc-1", "mac-b", start=(6, 23), end=(7, 0, 10), cond="False", reason="Failed"),
+        pr("adhoc-daytime", "mac-b", start=(6, 15), end=(6, 16), cond="True"),       # the night's afternoon
+        pr("adhoc-yesterday", "mac-b", start=(5, 23), end=(6, 0), cond="True"),      # another night
+        pr("adhoc-elsewhere", "win-1", start=(6, 23), end=(7, 0), cond="True"),      # not on the sheet
+        pr("adhoc-queued", "mac-b", created=(6, 23), pending=True),
+        pr("adhoc-two", "mac-a", start=(7, 1), end=(7, 1, 30), cond="True", **{"task-machine": "linux-a"}),
+    ))
+    # the night is noon to noon: a run at 15:00 on the 6th is its afternoon
+    assert [(u["machine"], u["run"]["name"]) for u in unscheduled] == [
+        ("linux-a", "adhoc-two"), ("mac-a", "adhoc-two"), ("mac-b", "adhoc-daytime"), ("mac-b", "adhoc-1")]
+
+
+def test_a_run_still_going_ends_now():
+    now = utc(7, 2, 20)
+    results, _ = match(prs(pr("rhbpd-e2e-live", "linux-a", start=(7, 2, 1), cond="Unknown", reason="Running")), now)
+    run = results["linux-a|{}".format(MORNING + 120)]
+    assert run["result"] == "running" and run["end"] is None and run["end_minute"] == MORNING + 140
+
+
+def test_the_axis_stretches_to_full_hours_for_late_runs_within_a_margin():
+    sheet = parsed()
+    late = {"start_minute": MORNING + 200, "end_minute": MORNING + 250}  # until 04:10
+    assert schedule.timeline_axis(sheet, {"x": late}, []) == {"start": EVENING, "end": MORNING + 300}
+    way_late = {"start_minute": MORNING + 200, "end_minute": MORNING + 900}
+    assert schedule.timeline_axis(sheet, {}, [{"run": way_late}])["end"] == MORNING + 210 + 180
+    assert schedule.timeline_axis(sheet, {}, []) == {"start": EVENING, "end": MORNING + 210}
+
+
+def test_nights_lists_the_ones_with_runs_newest_first():
+    runs = prs(pr("nightly-ocp-darwin-amd64-a", "mac-a", start=(6, 2)),           # night of the 5th
+               pr("adhoc-x", "mac-b", start=(4, 23)),
+               pr("adhoc-y", "mac-b", start=(4, 23, 30)),
+               pr("unrelated", "win-1", start=(3, 23)))
+    assert schedule.nights_with_runs(parsed(), runs, LABELS, NIGHT) == [
+        {"date": "2026-12-06", "runs": 0}, {"date": "2026-12-05", "runs": 1}, {"date": "2026-12-04", "runs": 2}]
+
+
+# ---------------- machines off the sheet ----------------
+
+def test_runs_on_machines_off_the_sheet_show_as_unscheduled(sheet_text):
+    st = status({"mac-a": ("free", None), "mac-10": ("free", None)})
+    runs = prs(pr("kde2e-mac10-nightly-202612062100", "mac-10", start=(6, 21), end=(6, 21, 40), cond="False", reason="Failed"))
+    data = schedule.overview(st, runs, LABELS, utc(7, 1, 40))
+    assert [(u["machine"], u["run"]["name"], u["run"]["result"]) for u in data["unscheduled"]] == [
+        ("mac-10", "kde2e-mac10-nightly-202612062100", "failed")]
+
+
 # ---------------- overview & endpoint ----------------
 
 def test_overview_marks_unmanaged_machines_and_includes_everything(sheet_text):
     st = status({"mac-a": ("busy", "adhoc-test-1"), "mac-b": ("free", None)})
-    data = schedule.overview(st, 1 * 60 + 40)  # 01:40 GMT
+    data = schedule.overview(st, {}, LABELS, utc(7, 1, 40))  # 01:40 GMT
     assert data["url_set"] and data["error"] is None
     assert data["in_night"] and data["now_minute"] == ONE_FORTY
+    assert data["night"] == data["current_night"] == "2026-12-06"
     assert {m["machine"]: m["managed"] for m in data["machines"]} == {
         "mac-a": True, "mac-b": True, "mac-c": False, "linux-a": False}
     assert kinds(data["conflicts"]) == [("held", "mac-a")]
     assert data["upcoming"]["mac-a"]["minutes_until"] == 20
+    assert data["runs_known"] is True and data["results"] == {} and data["unscheduled"] == []
+
+
+def test_overview_in_the_afternoon_counts_down_to_tonight(sheet_text):
+    data = schedule.overview(status({}), {}, LABELS, utc(7, 12))
+    assert data["night"] == "2026-12-07" and data["now_minute"] == 12 * 60 and not data["in_night"]
+    assert data["upcoming"]["mac-a"]["minutes_until"] == 10 * 60
+
+
+def test_overview_in_the_morning_after_counts_down_to_tonight(sheet_text):
+    data = schedule.overview(status({}), {}, LABELS, utc(7, 10))
+    assert data["night"] == "2026-12-06" and not data["in_night"]
+    assert data["upcoming"]["mac-a"]["minutes_until"] == 12 * 60
+
+
+def test_overview_of_a_past_night_has_its_runs_and_no_warnings(sheet_text):
+    st = status({"mac-a": ("busy", "adhoc-test-1")})
+    runs = prs(pr("rhbpd-e2e-1", "linux-a", start=(5, 2, 1), end=(5, 2, 30), cond="True"))
+    data = schedule.overview(st, runs, LABELS, utc(7, 1, 40), night=date(2026, 12, 4))
+    assert data["night"] == "2026-12-04" and data["current_night"] == "2026-12-06"
+    assert data["now_minute"] is None and data["conflicts"] == [] and data["upcoming"] == {}
+    assert data["results"]["linux-a|{}".format(MORNING + 120)]["name"] == "rhbpd-e2e-1"
 
 
 def test_overview_says_unknown_when_the_machine_configmap_cant_be_read(sheet_text):
-    data = schedule.overview(status({}), 12 * 60)
+    data = schedule.overview(status({}), None, LABELS, utc(7, 12))
     assert {m["managed"] for m in data["machines"]} == {None}
+    assert data["runs_known"] is False
 
 
 def test_overview_without_a_sheet():
-    data = schedule.overview(status({}), 12 * 60)
+    data = schedule.overview(status({}), {}, LABELS, utc(7, 12))
     assert data["url_set"] is False and data["jobs"] == [] and data["conflicts"] == []
+    assert data["nights"] == [] and data["results"] == {}
 
 
-def test_endpoint_serves_the_schedule(sheet_text, monkeypatch):
-    monkeypatch.setattr(web, "build_status", lambda: status({"mac-a": ("free", None)}))
+@pytest.fixture
+def stub_state(monkeypatch):
+    state = {"status": status({"mac-a": ("free", None)}), "prs": {}}
+    monkeypatch.setattr(web, "cached_state", lambda: (state["status"], state["prs"]))
+    return state
+
+
+def test_endpoint_serves_the_schedule(sheet_text, stub_state):
     body = web.app.test_client().get("/api/schedule").json
     assert body["url_set"] is True and len(body["jobs"]) == 7 and len(body["machines"]) == 4
-    assert body["now_minute"] is not None
+    assert body["now_minute"] is not None and body["night"] == body["current_night"]
+
+
+def test_endpoint_serves_an_earlier_night(sheet_text, stub_state):
+    body = web.app.test_client().get("/api/schedule?night=2026-12-01").json
+    assert body["night"] == "2026-12-01" and body["conflicts"] == []
+
+
+@pytest.mark.parametrize("night", ["yesterday", "2026-13-01", "2999-01-01"])
+def test_endpoint_refuses_odd_nights(sheet_text, stub_state, night):
+    assert web.app.test_client().get("/api/schedule?night=" + night).status_code == 400
+
+
+def test_the_status_cache_keeps_the_pipelineruns_for_the_schedule(sheet_text, monkeypatch):
+    monkeypatch.setattr(web, "get_pipelineruns", lambda: {})
+    monkeypatch.setattr(web, "build_status", lambda runs: status({}))
+    _, runs = web.cached_state()
+    assert runs == {}
+
+
+# ---------------- why a run failed ----------------
+
+TASKRUNS = """[
+  {"task": "provision", "start": "2026-12-07T02:01:00Z", "status": "True", "reason": "Succeeded", "message": "ok"},
+  {"task": "e2e", "start": "2026-12-07T02:10:00Z", "status": "False", "reason": "Failed",
+   "message": "\\"step-run\\" exited with code 1"},
+  {"task": "cleanup", "start": "2026-12-07T02:05:00Z", "status": "False", "reason": "TaskRunTimeout", "message": "%s"}
+]""" % ("x" * 2000)
+
+
+@pytest.fixture
+def oc_calls(stub_state, monkeypatch):
+    calls = []
+    monkeypatch.setattr(web.runcmd, "run_cmd", lambda cmd: calls.append(cmd) or (0, TASKRUNS, ""))
+    stub_state["prs"] = prs(pr("rhbpd-e2e-1", "linux-a", start=(7, 2), end=(7, 2, 30), cond="False", reason="Failed"))
+    return calls
+
+
+def test_failure_lists_the_failed_tasks_in_order(oc_calls):
+    body = web.app.test_client().get("/api/runs/rhbpd-e2e-1/failure").json
+    assert body["result"] == "failed" and body["error"] is None
+    assert [(t["task"], t["reason"]) for t in body["tasks"]] == [("cleanup", "TaskRunTimeout"), ("e2e", "Failed")]
+    assert body["tasks"][1]["message"] == '"step-run" exited with code 1'
+    assert len(body["tasks"][0]["message"]) <= web.MESSAGE_LIMIT + 1
+    assert "tekton.dev/pipelineRun=rhbpd-e2e-1 " in oc_calls[0]
+
+
+def test_failure_of_a_finished_run_is_asked_for_once(oc_calls):
+    client = web.app.test_client()
+    client.get("/api/runs/rhbpd-e2e-1/failure")
+    client.get("/api/runs/rhbpd-e2e-1/failure")
+    assert len(oc_calls) == 1
+
+
+@pytest.mark.parametrize("name,code", [("Bad;rm -rf", 400), ("-flag", 400), ("not-in-namespace", 404)])
+def test_failure_checks_the_run_name_before_any_oc_call(oc_calls, name, code):
+    assert web.app.test_client().get("/api/runs/{}/failure".format(name)).status_code == code
+    assert oc_calls == []
+
+
+def test_failure_when_oc_fails(oc_calls, monkeypatch):
+    monkeypatch.setattr(web.runcmd, "run_cmd", lambda cmd: (0, "", ""))  # oc failed, jq read nothing
+    body = web.app.test_client().get("/api/runs/rhbpd-e2e-1/failure").json
+    assert body["tasks"] == [] and "TaskRuns" in body["error"]

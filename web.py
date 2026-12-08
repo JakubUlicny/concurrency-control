@@ -1,9 +1,10 @@
 import json
 import os
 import re
+import shlex
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from flask import Flask, jsonify, render_template, request
 
@@ -22,8 +23,15 @@ LABEL_TASK = os.environ.get("LABEL_TASK", "")
 # Every status request costs several `oc` calls, so share one result between
 # viewers for a few seconds instead of hitting the cluster once per browser tab.
 STATUS_CACHE_SECONDS = 5
-_status_cache = {"at": 0.0, "data": None}
+_status_cache = {"at": 0.0, "data": None, "prs": None}
 _status_lock = threading.Lock()
+
+# a PipelineRun's name, as Kubernetes allows it; checked before it goes into an oc command
+RUN_NAME_RE = re.compile(r"^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$")
+# why finished runs failed doesn't change, so it's asked for once per run
+_failures = {}
+FAILURE_CACHE_SIZE = 500
+MESSAGE_LIMIT = 600
 
 LOG_FILES = {
     "INFO": os.path.join(log.LOG_FOLDER, "info.log"),
@@ -98,8 +106,10 @@ def get_pipelineruns():
         "oc get pipelinerun -o json | jq -c '[.items[] | {"
         "name: .metadata.name, created: .metadata.creationTimestamp, "
         "spec_status: (.spec.status // null), labels: (.metadata.labels // {}), "
-        "start: (.status.startTime // null), "
-        "reason: ((.status.conditions // [])[0].reason // null)}]'"
+        "start: (.status.startTime // null), end: (.status.completionTime // null), "
+        "cond_status: ((.status.conditions // [])[0].status // null), "
+        "reason: ((.status.conditions // [])[0].reason // null), "
+        "message: ((.status.conditions // [])[0].message // null)}]'"
     )
     code, out, _ = runcmd.run_cmd(cmd)
     if code != 0:
@@ -129,7 +139,12 @@ def missing_settings():
     return [name for name, value in needed.items() if not value]
 
 
-def build_status():
+def machine_labels():
+    return [label for label in (LABEL_MACHINE_PR, LAEBL_MACHINE_TASK) if label]
+
+
+def build_status(prs):
+    """The controller's state; prs is get_pipelineruns()' result (None when it failed)."""
     errors = []
     unset = missing_settings()
     if unset:
@@ -149,7 +164,6 @@ def build_status():
     else:
         wait_runs = wait_tasks = []
 
-    prs = get_pipelineruns()
     if prs is None:
         errors.append("Couldn't list PipelineRuns, so start times and the queue are missing")
         prs = {}
@@ -170,8 +184,7 @@ def build_status():
     for pr in prs.values():
         if pr.get("spec_status") != "PipelineRunPending":
             continue
-        wanted = [pr["labels"].get(label) for label in (LABEL_MACHINE_PR, LAEBL_MACHINE_TASK) if label]
-        wanted = [m for m in wanted if m]
+        wanted = schedule.run_machines(pr, machine_labels())
         pending.append({
             "name": pr["name"],
             "created": pr.get("created"),
@@ -193,13 +206,65 @@ def build_status():
     }
 
 
-def cached_status():
+def cached_state():
+    """(status, PipelineRuns), shared between viewers for STATUS_CACHE_SECONDS."""
     with _status_lock:
         now = time.monotonic()
         if _status_cache["data"] is None or now - _status_cache["at"] > STATUS_CACHE_SECONDS:
-            _status_cache["data"] = build_status()
-            _status_cache["at"] = now
-        return _status_cache["data"]
+            prs = get_pipelineruns()
+            _status_cache.update(data=build_status(prs), prs=prs, at=now)
+        return _status_cache["data"], _status_cache["prs"]
+
+
+def cached_status():
+    return cached_state()[0]
+
+
+# ------------------------------------------------------------- failures
+
+def get_failed_tasks(run):
+    """The run's TaskRuns that failed: [{task, reason, message}], or None when oc failed.
+    run must already be a checked PipelineRun name."""
+    cmd = (
+        "oc get taskrun -l tekton.dev/pipelineRun={} -o json | jq -c '[.items[] | {{"
+        "task: (.metadata.labels[\"tekton.dev/pipelineTask\"] // .metadata.name), "
+        "start: (.status.startTime // null), "
+        "status: ((.status.conditions // [])[0].status // null), "
+        "reason: ((.status.conditions // [])[0].reason // null), "
+        "message: ((.status.conditions // [])[0].message // null)}}]'"
+    ).format(shlex.quote(run))
+    code, out, _ = runcmd.run_cmd(cmd)
+    if code != 0:
+        return None
+    try:
+        tasks = json.loads(out)
+    except ValueError:  # oc failed: jq read nothing
+        return None
+    failed = [t for t in tasks if t.get("status") == "False"]
+    failed.sort(key=lambda t: t.get("start") or "")
+    return [{"task": t["task"], "reason": t.get("reason"), "message": shorten(t.get("message"))} for t in failed]
+
+
+def shorten(text, limit=MESSAGE_LIMIT):
+    if not text or len(text) <= limit:
+        return text
+    return text[:limit].rstrip() + "…"
+
+
+def run_failure(name, pr):
+    """Why a run didn't succeed: the run's own message and its failed tasks."""
+    if name in _failures:
+        return _failures[name]
+    tasks = get_failed_tasks(name)
+    body = {"run": name, "result": schedule.run_result(pr), "reason": pr.get("reason"),
+            "message": shorten(pr.get("message")), "tasks": tasks or [],
+            "error": None if tasks is not None else "Couldn't list the run's TaskRuns"}
+    finished = pr.get("end") is not None
+    if finished and tasks is not None:
+        if len(_failures) >= FAILURE_CACHE_SIZE:
+            _failures.pop(next(iter(_failures)))
+        _failures[name] = body
+    return body
 
 
 # --------------------------------------------------------------- routes
@@ -223,8 +288,29 @@ def api_logs():
 
 @app.route("/api/schedule")
 def api_schedule():
+    """The current night; ?night=YYYY-MM-DD (the evening's date) for an earlier one."""
+    night = None
+    if request.args.get("night"):
+        try:
+            night = date.fromisoformat(request.args["night"])
+        except ValueError:
+            return jsonify(error="night must be a date like 2026-12-06"), 400
+    status, prs = cached_state()
     now = datetime.now(timezone.utc)
-    return jsonify(schedule.overview(cached_status(), now.hour * 60 + now.minute))
+    if night and night > schedule.night_of(now):
+        return jsonify(error="that night hasn't happened yet"), 400
+    return jsonify(schedule.overview(status, prs, machine_labels(), now, night))
+
+
+@app.route("/api/runs/<name>/failure")
+def api_run_failure(name):
+    if not RUN_NAME_RE.match(name) or len(name) > 253:
+        return jsonify(error="not a PipelineRun name"), 400
+    _, prs = cached_state()
+    pr = (prs or {}).get(name)
+    if pr is None:
+        return jsonify(error="no PipelineRun {} in the namespace".format(name)), 404
+    return jsonify(run_failure(name, pr))
 
 
 @app.route("/log")

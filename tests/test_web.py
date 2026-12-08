@@ -7,7 +7,7 @@ import web
 
 @pytest.fixture(autouse=True)
 def fresh_cache():
-    web._status_cache.update(at=0.0, data=None)
+    web._status_cache.update(at=0.0, data=None, prs=None)
 
 
 @pytest.fixture

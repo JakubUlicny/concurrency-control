@@ -25,6 +25,7 @@ import threading
 import time
 import urllib.parse
 import urllib.request
+from datetime import datetime, timedelta, timezone
 
 from log import logger
 
@@ -49,6 +50,9 @@ FETCH_TIMEOUT = 10
 DAY_MINUTES = 24 * 60
 LAST_SLOT_MINUTES = 30  # the last column's length when the sheet has only one column
 WARN_AHEAD_MINUTES = 60  # how far ahead a scheduled job counts as "starting soon"
+NIGHT_SPLIT_HOUR = 12  # nights are counted noon to noon GMT, named by the evening's date
+AXIS_MARGIN_BEFORE = 120  # how far before/after the sheet's night the timeline stretches for runs
+AXIS_MARGIN_AFTER = 180
 
 TIME_RE = re.compile(r"^(\d{1,2}):([0-5]\d)$")
 # a Google Sheet link: .../spreadsheets/d/<id>/edit?usp=sharing#gid=<tab>, or a
@@ -193,17 +197,26 @@ def get():
 
 # ------------------------------------------------------ now & conflicts
 
-def night_minute(sheet, utc_minute):
-    """Where utc_minute (0-1439) falls on the sheet's night axis, and whether it's inside the night.
+def night_of(moment):
+    """The night a moment belongs to, as the date of its evening: nights run from noon GMT
+    to the next noon, so 02:10 on Dec 7 is on the night of Dec 6, and 13:00 on Dec 7 is
+    already the afternoon before the night of Dec 7."""
+    return (moment.astimezone(timezone.utc) - timedelta(hours=NIGHT_SPLIT_HOUR)).date()
 
-    The axis counts from midnight of the evening the night starts, so 01:00 during
-    a 22:00-08:30 night is 1500. Outside the night the clock time is returned as is:
-    it's before tonight's first slot, so every job is still ahead."""
-    first, last = sheet["slots"][0], sheet["night_end"]
-    for candidate in (utc_minute, utc_minute + DAY_MINUTES):
-        if first <= candidate < last:
-            return candidate, True
-    return utc_minute, False
+
+def night_midnight(night):
+    """00:00 GMT on the night's evening date: minute 0 of the sheet's axis."""
+    return datetime(night.year, night.month, night.day, tzinfo=timezone.utc)
+
+
+def minute_on(night, moment):
+    """Where a moment falls on the night's axis (minutes since its evening's midnight,
+    so 01:00 the morning after is 1500)."""
+    return int((moment - night_midnight(night)).total_seconds() // 60)
+
+
+def in_night(sheet, minute):
+    return sheet["slots"][0] <= minute < sheet["night_end"]
 
 
 def is_scheduled_run(run_name, job):
@@ -266,24 +279,193 @@ def conflicts(sheet, status, now, ahead=WARN_AHEAD_MINUTES):
     return found
 
 
-def overview(status, utc_minute):
-    """Everything the dashboard's schedule section needs, in one response."""
+# -------------------------------------------------------------- history
+
+def parse_time(value):
+    """A Kubernetes timestamp ("2026-12-06T22:01:13Z") as an aware datetime, or None."""
+    if not value:
+        return None
+    try:
+        return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+
+
+def run_result(pr):
+    """succeeded, failed, cancelled, running or pending, from the PipelineRun's Succeeded
+    condition (web.get_pipelineruns() keeps its status and reason)."""
+    if pr.get("spec_status") == "PipelineRunPending":
+        return "pending"
+    cond, reason = pr.get("cond_status"), pr.get("reason") or ""
+    if cond == "True":
+        return "succeeded"
+    if cond == "False":
+        # Cancelled, CancelledRunningFinally, StoppedRunFinally, ...; a timeout is a failure
+        return "cancelled" if ("Cancel" in reason or "Stopped" in reason) else "failed"
+    return "running" if pr.get("start") else "pending"
+
+
+def run_machines(pr, labels):
+    """The machines a run asked for, from its machine labels (the pipeline's, then the task's)."""
+    found = [pr.get("labels", {}).get(label) for label in labels if label]
+    return [m for m in found if m]
+
+
+def run_info(pr, night, now):
+    """What the dashboard shows about one run, with its times on the night's axis. A run that
+    hasn't finished ends "now" on the axis (end stays None)."""
+    created, start, end = parse_time(pr.get("created")), parse_time(pr.get("start")), parse_time(pr.get("end"))
+    began = start or created or now
+    return {
+        "name": pr["name"],
+        "result": run_result(pr),
+        "reason": pr.get("reason"),
+        "start": pr.get("start"),
+        "end": pr.get("end"),
+        "start_minute": minute_on(night, began),
+        "end_minute": max(minute_on(night, end or now), minute_on(night, began)),
+    }
+
+
+def runs_of_night(prs, night):
+    """The night's PipelineRuns: the ones that started (or, queued, were created) on it."""
+    out = []
+    for pr in prs.values():
+        moment = parse_time(pr.get("start")) or parse_time(pr.get("created"))
+        if moment and night_of(moment) == night:
+            out.append(pr)
+    return out
+
+
+def match_runs(sheet, prs, labels, night, now):
+    """Which run filled each of the sheet's slots on the night, and the runs on the sheet's
+    machines that weren't scheduled.
+
+    A run fills a slot when its name starts with the slot's job and it ran on the slot's
+    machine (a run without machine labels matches on the name alone). When several could,
+    the run that started closest to the slot wins, pair by pair, so a job that's on the
+    sheet twice gets one run each. Returns ({"machine|start_minute": run info}, [{machine,
+    run}]): the unscheduled runs are all the night's other runs on the sheet's machines,
+    daytime ones too (each run belongs to one night, noon to noon)."""
+    runs = runs_of_night(prs, night)
+    info = {pr["name"]: run_info(pr, night, now) for pr in runs}
+    machines_of = {pr["name"]: run_machines(pr, labels) for pr in runs}
+
+    pairs = []
+    for job in sheet["jobs"]:
+        for pr in runs:
+            ms = machines_of[pr["name"]]
+            if is_scheduled_run(pr["name"], job["job"]) and (job["machine"] in ms or not ms):
+                distance = abs(info[pr["name"]]["start_minute"] - job["start_minute"])
+                pairs.append((distance, job["machine"], job["start_minute"], pr["name"]))
+    pairs.sort()
+
+    results, used_slots, used_runs = {}, set(), set()
+    for _, machine, start, name in pairs:
+        slot = "{}|{}".format(machine, start)
+        if slot in used_slots or (name, machine) in used_runs or (name, None) in used_runs:
+            continue
+        used_slots.add(slot)
+        used_runs.add((name, machine))
+        if not machines_of[name]:
+            used_runs.add((name, None))
+        results[slot] = info[name]
+
+    on_sheet = {m["machine"] for m in sheet["machines"]}
+    unscheduled = []
+    for pr in runs:
+        run = info[pr["name"]]
+        if run["result"] == "pending" or (pr["name"], None) in used_runs:
+            continue  # queued runs are in the queue panel; they haven't used a machine yet
+        for machine in machines_of[pr["name"]]:
+            if machine in on_sheet and (pr["name"], machine) not in used_runs:
+                unscheduled.append({"machine": machine, "run": run})
+    unscheduled.sort(key=lambda u: (u["machine"], u["run"]["start_minute"]))
+    return results, unscheduled
+
+
+def timeline_axis(sheet, results, unscheduled):
+    """The minutes the timeline spans: the sheet's night, stretched (to full hours, within
+    a margin) for runs that started early or ran late."""
+    first, end = sheet["slots"][0], sheet["night_end"]
+    runs = list(results.values()) + [u["run"] for u in unscheduled]
+    start = min([first] + [r["start_minute"] for r in runs])
+    stop = max([end] + [r["end_minute"] for r in runs])
+    if start < first:
+        start = max(start // 60 * 60, first - AXIS_MARGIN_BEFORE)
+    if stop > end:
+        stop = min(-(-stop // 60) * 60, end + AXIS_MARGIN_AFTER)
+    return {"start": start, "end": stop}
+
+
+def nights_with_runs(sheet, prs, labels, current):
+    """The nights there's something to look back at (newest first, tonight always included),
+    with how many of their runs are on the sheet's machines or jobs. How far back this goes
+    depends on how long the cluster keeps PipelineRuns."""
+    on_sheet = {m["machine"] for m in sheet["machines"]}
+    jobs = {j["job"] for j in sheet["jobs"]}
+    counts = {current: 0}
+    for pr in prs.values():
+        moment = parse_time(pr.get("start"))
+        if not moment or night_of(moment) > current:
+            continue
+        if on_sheet.intersection(run_machines(pr, labels)) or any(is_scheduled_run(pr["name"], j) for j in jobs):
+            night = night_of(moment)
+            counts[night] = counts.get(night, 0) + 1
+    return [{"date": night.isoformat(), "runs": n} for night, n in sorted(counts.items(), reverse=True)]
+
+
+# ------------------------------------------------------------- overview
+
+EMPTY_NIGHT = {"machines": [], "slots": [], "night_end": None, "jobs": [], "now_minute": None,
+               "in_night": False, "upcoming": {}, "conflicts": [], "night": None, "current_night": None,
+               "nights": [], "runs_known": False, "axis": None, "results": {}, "unscheduled": [],
+               "controller_only": []}
+
+
+def overview(status, prs, labels, now, night=None):
+    """Everything the dashboard's schedule section needs, in one response.
+
+    status is web.build_status()'s result; prs web.get_pipelineruns()' (None when the
+    PipelineRuns couldn't be listed); labels the machine label names; now an aware datetime.
+    Without night it's the current night, with its conflicts and what's next; a past night
+    (a date) gets what ran on it instead, against today's sheet."""
     data = get()
     sheet = data.pop("sheet")
+    current = night_of(now)
     if not sheet:
-        return dict(data, machines=[], slots=[], jobs=[], now_minute=None, in_night=False,
-                    upcoming={}, conflicts=[])
-    now, in_night = night_minute(sheet, utc_minute)
+        return dict(data, **dict(EMPTY_NIGHT, night=current.isoformat(), current_night=current.isoformat()))
+    night = night or current
     managed = {m["name"] for m in status["machines"]}
-    return dict(
+    on_sheet = {m["machine"] for m in sheet["machines"]}
+    # the controller's other machines get rows too (after the sheet's), for the runs on them
+    sheet = dict(sheet, machines=[dict(m, on_sheet=True) for m in sheet["machines"]] + [
+        {"machine": name, "hardware": "", "on_sheet": False} for name in sorted(managed - on_sheet)])
+    results, unscheduled = match_runs(sheet, prs or {}, labels, night, now)
+    out = dict(
         data,
         # managed is None when the machine configmap couldn't be read
         machines=[dict(m, managed=(m["machine"] in managed) if managed else None) for m in sheet["machines"]],
         slots=sheet["slots"],
         night_end=sheet["night_end"],
         jobs=sheet["jobs"],
-        now_minute=now,
-        in_night=in_night,
-        upcoming=upcoming(sheet, now),
-        conflicts=conflicts(sheet, status, now),
+        night=night.isoformat(),
+        current_night=current.isoformat(),
+        nights=nights_with_runs(sheet, prs or {}, labels, current),
+        runs_known=prs is not None,
+        axis=timeline_axis(sheet, results, unscheduled),
+        results=results,
+        unscheduled=unscheduled,
+        # the controller's machines the sheet doesn't name
+        controller_only=sorted(managed - on_sheet),
+    )
+    if night != current:
+        return dict(out, now_minute=None, in_night=False, upcoming={}, conflicts=[])
+    minute = minute_on(night, now)
+    return dict(
+        out,
+        now_minute=minute,
+        in_night=in_night(sheet, minute),
+        upcoming=upcoming(sheet, minute),
+        conflicts=conflicts(sheet, status, minute),
     )
