@@ -127,6 +127,38 @@ describe("past runs", () => {
     expect(asked).toHaveLength(1); // the current night comes from the dashboard's polling
   });
 
+  it("keeps the day it shows, faded, while the picked one loads, then swaps it in place", async () => {
+    let answer!: (r: Response) => void;
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => (answer = resolve))));
+    const lastNight = schedule({ night: "2026-12-05", now_minute: null, in_night: false, results: {} });
+    const w = mount(SchedulePanel, { props: { schedule: withResults() } });
+    const bars = w.findAll(".tl .bar").length;
+
+    await prev(w).trigger("click");
+    expect(w.find(".date").text()).toContain("Yesterday"); // the picker moves at once
+    expect(w.find(".stale").exists()).toBe(true); // today's timeline stays, faded
+    expect(w.findAll(".tl .bar")).toHaveLength(bars);
+    expect(w.find(".now-line").exists()).toBe(true);
+    expect(w.find(".skeleton").exists()).toBe(false);
+    expect(w.find("section").attributes("aria-busy")).toBe("true");
+
+    answer(new Response(JSON.stringify(lastNight)));
+    await flushPromises();
+    expect(w.find(".stale").exists()).toBe(false);
+    expect(w.find(".now-line").exists()).toBe(false); // yesterday's now
+    expect(w.findAll(".bar.past")).toHaveLength(3);
+    expect(w.find("section").attributes("aria-busy")).toBeUndefined();
+  });
+
+  it("a day that can't be read says so instead of the old one", async () => {
+    stubFetch({}); // 404
+    const w = mount(SchedulePanel, { props: { schedule: withResults() } });
+    await prev(w).trigger("click");
+    await flushPromises();
+    expect(w.text()).toContain("Couldn’t read that day’s runs");
+    expect(w.find(".tl").exists()).toBe(false);
+  });
+
   it("› shows a day ahead from the sheet alone, without asking web.py", async () => {
     const asked = stubFetch({});
     const w = mount(SchedulePanel, { props: { schedule: withResults() } });

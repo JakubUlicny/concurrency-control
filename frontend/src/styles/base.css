@@ -70,3 +70,16 @@ td.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .outcome-icon.pending { color: var(--queued); }
 .outcome-icon.conflict { color: var(--other); }
 .outcome-icon.extra { color: var(--muted); }
+
+/* loading: LoadingBar's slide, SkeletonBlock's shimmer, the spinner; content shown while newer is
+   on its way fades a little (.stale) but stays put */
+@keyframes loading-slide { from { left: -40%; } to { left: 100%; } }
+@keyframes shimmer { to { transform: translateX(100%); } }
+@keyframes spin { to { transform: rotate(360deg); } }
+.stale { opacity: .55; transition: opacity .15s ease; }
+.fresh { transition: opacity .15s ease; }
+.spinner { display: inline-block; width: 12px; height: 12px; border: 2px solid color-mix(in srgb, var(--muted) 35%, transparent); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; vertical-align: -2px; }
+@media (prefers-reduced-motion: reduce) {
+  .spinner { animation-duration: 2.4s; }
+  .stale, .fresh { transition: none; }
+}

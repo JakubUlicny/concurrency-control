@@ -2,6 +2,7 @@
 import { computed, ref } from "vue";
 import type { Conflict, Machine, Upcoming } from "../../api/types";
 import PanelCard from "../../components/ui/PanelCard.vue";
+import SkeletonBlock from "../../components/ui/SkeletonBlock.vue";
 import { useNow } from "../../composables/useNow";
 import MachineCard from "./MachineCard.vue";
 
@@ -26,7 +27,7 @@ const conflicted = computed(() => new Set(props.conflicts.map((c) => c.machine))
     <template #actions>
       <input v-model="query" type="search" class="input" placeholder="Filter machines" aria-label="Filter machines">
     </template>
-    <p v-if="!machines" class="empty">Loading…</p>
+    <SkeletonBlock v-if="!machines" kind="cards" :count="8" />
     <p v-else-if="!machines.length" class="empty">No machines found in the machine configmap.</p>
     <p v-else-if="!shown.length" class="empty">No machines match “{{ query.trim() }}”.</p>
     <div v-else class="grid">

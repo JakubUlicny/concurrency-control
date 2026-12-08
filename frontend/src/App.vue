@@ -41,8 +41,8 @@ onUnmounted(stop);
       <RunningPanel :runs="s?.runs ?? null" />
       <QueuePanel :pending="s?.pending ?? null" :conflicts="conflicts" />
     </div>
-    <SchedulePanel :schedule="schedule.data.value" />
-    <LogPanel :logs="logs.data.value" />
+    <SchedulePanel :schedule="schedule.data.value" :loading="schedule.loading.value" />
+    <LogPanel :logs="logs.data.value" :busy="logs.loading.value" />
   </main>
 </template>
 

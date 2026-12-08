@@ -2,6 +2,7 @@
 import { computed } from "vue";
 import type { Run } from "../../api/types";
 import PanelCard from "../../components/ui/PanelCard.vue";
+import SkeletonBlock from "../../components/ui/SkeletonBlock.vue";
 import { useNow } from "../../composables/useNow";
 import { ago, shortDateTime } from "../../lib/time";
 
@@ -15,7 +16,7 @@ const count = computed(() => {
 
 <template>
   <PanelCard title="Running" :count="count">
-    <p v-if="!runs" class="empty">Loading…</p>
+    <SkeletonBlock v-if="!runs" kind="rows" :count="3" />
     <p v-else-if="!runs.length" class="empty">No PipelineRuns are holding machines.</p>
     <div v-else class="table-scroll">
       <table>

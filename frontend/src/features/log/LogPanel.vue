@@ -2,9 +2,10 @@
 import { computed, nextTick, reactive, ref, watch } from "vue";
 import type { LogLevel, Logs } from "../../api/types";
 import PanelCard from "../../components/ui/PanelCard.vue";
+import SkeletonBlock from "../../components/ui/SkeletonBlock.vue";
 import { countLevels, filterLogs, isSection, LEVELS } from "../../lib/logs";
 
-const props = defineProps<{ logs: Logs | null }>();
+const props = defineProps<{ logs: Logs | null; busy?: boolean }>();
 
 const LABEL: Record<LogLevel, string> = { INFO: "Info", WARNING: "Warning", ERROR: "Error" };
 const levels = reactive(new Set<LogLevel>(LEVELS));
@@ -41,7 +42,7 @@ watch([shown, follow], async () => {
 </script>
 
 <template>
-  <PanelCard title="Execution log">
+  <PanelCard title="Execution log" :busy="busy">
     <template #actions>
       <div class="tools">
         <div class="chips" role="group" aria-label="Log levels">
@@ -61,7 +62,8 @@ watch([shown, follow], async () => {
     </template>
 
     <div ref="box" class="log" tabindex="0" aria-label="Execution log" @scroll.passive="onScroll">
-      <p v-if="!shown.length" class="empty">{{ entries.length ? "No log entries match the filter." : "The log is empty." }}</p>
+      <SkeletonBlock v-if="!logs" class="log-skeleton" kind="lines" :count="6" />
+      <p v-else-if="!shown.length" class="empty">{{ entries.length ? "No log entries match the filter." : "The log is empty." }}</p>
       <div
         v-for="(e, i) in shown"
         :key="`${e.time}|${i}`"
@@ -89,6 +91,7 @@ watch([shown, follow], async () => {
 
 .log { height: 440px; overflow: auto; background: var(--log-bg); border: 1px solid var(--border); border-radius: 8px; font: 12px/1.5 var(--mono); }
 .log .empty { padding: 12px; }
+.log-skeleton { padding: 12px; }
 .entry { display: grid; grid-template-columns: 23ch 7ch minmax(0, 1fr); gap: 12px; padding: 1px 10px; }
 .entry.WARNING { background: var(--warn-row); }
 .entry.ERROR, .entry.CRITICAL { background: var(--err-row); }

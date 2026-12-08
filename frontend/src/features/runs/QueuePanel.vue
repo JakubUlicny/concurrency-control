@@ -2,6 +2,7 @@
 import { computed } from "vue";
 import type { Conflict, PendingRun } from "../../api/types";
 import PanelCard from "../../components/ui/PanelCard.vue";
+import SkeletonBlock from "../../components/ui/SkeletonBlock.vue";
 import StatusPill from "../../components/ui/StatusPill.vue";
 import { useNow } from "../../composables/useNow";
 import { ago, shortDateTime, yourTime } from "../../lib/time";
@@ -18,7 +19,7 @@ function clash(run: string) {
 
 <template>
   <PanelCard title="Queue" :count="count">
-    <p v-if="!pending" class="empty">Loading…</p>
+    <SkeletonBlock v-if="!pending" kind="rows" :count="3" />
     <p v-else-if="!pending.length" class="empty">No PipelineRuns are waiting for a machine.</p>
     <div v-else class="table-scroll">
       <table>
